@@ -52,6 +52,32 @@ test("dibujar: puntos muy juntos no suman, y un trazo nuevo respeta los topes", 
   assert.equal(puntosDe(conTrazo(casi, [1, 1, 2, 2, 3, 3, 4, 4]).t), MAX_PUNTOS, "se recorta lo que no entra");
 });
 
+test("el tamaño del trazo: cada uno guarda el suyo, y los dibujos de antes se ven igual", async () => {
+  const { GROSORES, GROSOR_DE_ANTES, sinUltimo, capasDe, ANCHO_COLOR, ANCHO_LINEA } = await import("../src/logic/iconos.js");
+  assert.deepEqual(GROSORES[GROSOR_DE_ANTES].slice(1), [ANCHO_COLOR, ANCHO_LINEA]);
+  let d = conTrazo(conTrazo(conTrazo({ c: 0, t: [] }, [1, 1, 5, 5], 0), [2, 2, 6, 6], 2), [3, 3, 7, 7], 0);
+  assert.deepEqual(d, { c: 0, t: [[1, 1, 5, 5], [2, 2, 6, 6], [3, 3, 7, 7]], g: [0, 2, 0] });
+  assert.deepEqual(capasDe(d).map((x) => [x.color, x.linea, x.d]), [[1.8, 0.9, "M1 1L5 5M3 3L7 7"], [4.4, 1.9, "M2 2L6 6"]]);
+  d = sinUltimo(d);
+  assert.deepEqual(d.g, [0, 2], "deshacer saca el trazo con su tamaño");
+  assert.deepEqual(limpiarDibujo(JSON.parse(JSON.stringify(d))), d, "guardar y volver a leer no lo cambia");
+  // Uno de antes no tiene g: sale con el grosor de siempre y sin nada de más. Si se le suma uno fino, los viejos siguen gruesos.
+  const viejo = { c: 3, t: [[5, 5, 30, 30], [1, 1]] };
+  assert.deepEqual(limpiarDibujo(viejo), viejo);
+  assert.deepEqual(capasDe(limpiarDibujo(viejo)).map((x) => [x.color, x.linea, x.corre]), [[ANCHO_COLOR, ANCHO_LINEA, [0, 0]]]);
+  assert.deepEqual(conTrazo(viejo, [9, 9, 12, 12], 1).g, [3, 3, 1]);
+  // Un trazo que no sirve se va con su tamaño: los demás no se corren. Y lo raro cae en el de siempre.
+  assert.deepEqual(limpiarDibujo({ t: [["x"], [1, 1], [2, 2]], g: [0, 1, 2] }), { c: 0, t: [[1, 1], [2, 2]], g: [1, 2] });
+  for (const g of ['"><img src=x>', 99, -1, 1.5, null, {}, "0"]) assert.deepEqual(limpiarDibujo({ t: [[1, 1], [2, 2]], g: [g, 0] }).g, [3, 0], String(g));
+  for (const g of ["012", 5, {}]) assert.equal(limpiarDibujo({ t: [[1, 1]], g }).g, undefined);
+  assert.match(Art.iconoDeCategoria({ id: "c", dibujo: d }), /stroke-width="1\.8"/);
+});
+
+test("la racha muestra el último pan que ganó: arranca con el miñón y va cambiando", () => {
+  const nombre = (dias) => Art.PREMIOS[Art.premioDe(dias)].nombre;
+  assert.deepEqual([0, 1, 7, 13, 14, 20, 21, 29, 30, 59, 60, 400].map(nombre), ["Miñón", "Miñón", "Miñón", "Miñón", "Cañoncito", "Cañoncito", "Medialunas", "Medialunas", "Pastafrola", "Pastafrola", "Pan dulce", "Pan dulce"]);
+});
+
 test("la lista de íconos: cada uno una vez, todos dibujan, y están los de las categorías de siempre", () => {
   const ids = Art.ICONOS_CAT.map((i) => i.id), svgs = ids.map(Art.iconoDeLista);
   assert.equal(new Set(ids).size, ids.length, "ids repetidos");

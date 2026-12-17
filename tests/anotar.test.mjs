@@ -4,6 +4,7 @@ import { leerTexto, leerSinMonto, leerVarios, quedoSinCategoria, claveDe } from 
 import { categoriasIniciales } from "../src/logic/categorias.js";
 import { migrar, VERSION } from "../src/logic/migraciones.js";
 import { leerMonto } from "../src/logic/dinero.js";
+import { leerCambio, leerCambioYResto } from "../src/logic/anotar.js";
 import { primeraCuota } from "../src/logic/cuotas.js";
 import { aparato, mandarComentario } from "../src/logic/buzon.js";
 import { queNavegador, linkAChrome, safariNuevo } from "../src/logic/instalar.js";
@@ -226,4 +227,16 @@ test("el audio se manda una sola vez y los errores se explican", async () => {
   await assert.rejects(pasarATexto(audio, async () => ({ ok: false, status: 429 })), /muchos audios/);
   await assert.rejects(pasarATexto(audio, async () => ({ ok: false, status: 503 })), /No pude escuchar/);
   await assert.rejects(pasarATexto(audio, async () => { throw new Error("red"); }), /internet/);
+});
+
+test("cambiar dólares o USDT a pesos no es un gasto", () => {
+  const si = { "cambié 100 usdt": ["usdt", 10000], "cambié 50 usdt a 75000": ["usdt", 5000, 7500000], "Cambie 50 usdt 75000": ["usdt", 5000, 7500000], "pasé 100 usdt a pesos": ["usdt", 10000], "vendí 100 dólares a 1500": ["usd", 10000, 150000],
+    "hoy cambié 20,5 usdt por 35 lucas": ["usdt", 2050, 3500000], "vendí 100 usdt en belo": ["usdt", 10000], "pasé 30 usdc a pesos en belo": ["usdc", 3000] };
+  for (const [t, [que, monto, pesos]] of Object.entries(si)) assert.deepEqual(leerCambio(t), { que, monto, ...(pesos && { pesos }) }, t);
+  for (const t of ["pasé 100 usd a Juan", "le pasé 100 usdt a Juan", "cambié las cubiertas 80000", "pasé 5000 a Juan", "vendí la bici 100 usd", "vendí 100 usd de ropa", "cambié 100 usd a Juan", "20 usdt spotify", "compré 100 usdt", "pasé 100 usd", "nafta 20000", "pasé 50 usd a 2 amigos por la cena", "vendí 100 usd 2 remeras", "pasé 100 usd 5000 nafta", "vendí usdt 8000 pesos"]) assert.equal(leerCambio(t), null, t);
+  assert.deepEqual(leerCambio("cambié usdt 150.50 a pesos"), { que: "usdt", monto: 15050 });
+  // Con algo más en la misma frase: el cambio va por un lado y lo otro no se pierde.
+  assert.deepEqual(leerCambioYResto("cambié 50 usdt a 75000 y gasté 20000 en nafta"), { cambio: { que: "usdt", monto: 5000, pesos: 7500000 }, resto: "gasté 20000 en nafta" });
+  assert.deepEqual(leerCambioYResto("cambié 50 usdt a 75 mil, nafta 20 mil"), { cambio: { que: "usdt", monto: 5000, pesos: 7500000 }, resto: "nafta 20 mil" });
+  assert.equal(leerCambioYResto("nafta 20 mil, birra 10 lucas y 8 mil de super"), null);
 });

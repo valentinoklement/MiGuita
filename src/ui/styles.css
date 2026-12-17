@@ -139,9 +139,9 @@ textarea.field{resize:vertical;width:100%;font:inherit}
 .cr{flex:1;min-width:0}
 .cr svg.hb{width:100%;height:auto;display:block}
 .bg{display:block;width:100%;height:auto}
-.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;justify-items:center;margin:6px 0}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;justify-items:center;margin:6px 0}
 .cal .dw{font:700 13px "Manrope",sans-serif;opacity:.75}
-.cd{width:26px;height:26px;border-radius:50%;border:2px solid var(--dash)}
+.cd{width:26px;max-width:100%;aspect-ratio:1;box-sizing:border-box;border-radius:50%;border:2px solid var(--dash)}
 .cd.x{background:var(--gold);border-color:#2A1608}
 .cd.s{background:var(--red);border-color:#2A1608;box-shadow:inset 0 0 0 5px #F4E6C8}
 .cd.t{outline:3px solid currentColor;outline-offset:2px}
@@ -576,3 +576,31 @@ em.nuevo{font-style:normal;font-size:10px;font-weight:800;text-transform:upperca
 /* La lista de categorías: las palabras clave largas bajan de renglón en vez de salirse de la pantalla. */
 .cat-fila{display:flex;align-items:center;gap:10px;min-width:0}
 .cat-fila>span{min-width:0;white-space:normal;overflow-wrap:anywhere}
+
+/* ---------- 2026-12-16: dólar de una app en Inicio, precios de cripto y acciones, trazo, racha y metas ---------- */
+.dolar-fijo{display:flex;align-items:center;flex-wrap:wrap;gap:0 8px;width:100%;min-height:44px;margin:-6px 0;padding:2px 4px;text-align:left;font:600 14px "Manrope",sans-serif}
+.dolar-fijo b{font:800 17px "Bricolage Grotesque",sans-serif;font-variant-numeric:tabular-nums}
+.dolar-fijo small{font-size:13px;font-weight:600;opacity:.85}
+.dolar-fijo i{margin-left:auto;font:800 18px "Bricolage Grotesque",sans-serif;font-style:normal;opacity:.7}
+.amt{text-align:right}
+.amt small{display:block;font:600 13px "Manrope",sans-serif;opacity:.85}
+.cosa{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums}
+.cosa span+span{white-space:nowrap}
+.precios-fila{align-items:center}
+.cosa-ed>.pp{flex:1 1 0;min-width:0}
+.cosa-ed .ord{flex:none;min-width:44px;min-height:44px;--r:10px;font:800 18px "Bricolage Grotesque",sans-serif}
+.meta-hay{font:800 26px "Bricolage Grotesque",sans-serif;font-variant-numeric:tabular-nums}
+.link.chico.izq.meta-corregir{margin:0;min-height:44px}
+.grosores .grosor{flex:1 1 70px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:56px;padding:8px 4px;font:700 13px "Manrope",sans-serif}
+.grosores .grosor span{display:block;width:36px;border-radius:99px;background:currentColor}
+.grosores .grosor[aria-pressed="true"]{--f:var(--gold);color:#2A1608}
+.racha-pan{flex:0 1 112px;min-width:56px}
+.racha-pan svg{display:block;width:100%;height:auto}
+.motion .racha-pan .fl,.motion .paso-h.on .fl{animation:sfJ 2.6s steps(1) infinite}
+.motion .racha-pan .ln,.motion .paso-h.on .ln{animation:slJ 1.9s steps(1) infinite}
+.horno{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.paso-h{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;padding:4px 0;border-radius:10px;text-align:center}
+.paso-h svg{width:100%;max-width:52px;height:auto}
+.paso-h small{font:700 12px/1.1 "Manrope",sans-serif}
+.paso-h.on{background:var(--track)}
+.letra-grande .horno,.letra-enorme .horno{grid-template-columns:repeat(3,1fr)}

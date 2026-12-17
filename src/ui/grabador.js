@@ -1,9 +1,9 @@
 // Hablar en vez de escribir: graba, pasa el audio a texto y lo deja en la lista para revisar (o en el comentario que se estaba escribiendo).
 import { pasarATexto, formatoDeAudio, MAX_SEGUNDOS } from "../logic/voz.js";
-import { leerVarios } from "../logic/anotar.js";
+import { leerVarios, leerCambioYResto } from "../logic/anotar.js";
 import { MAX_COMENTARIO } from "../logic/buzon.js";
 
-export function crearGrabador({ st, abrir, volver, dibujar }) {
+export function crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio }) {
   let grabacion = null;
   function cortarGrabacion() { grabacion?.cortar(); grabacion = null; }
   const pararGrabacion = () => grabacion?.parar();
@@ -47,6 +47,8 @@ export function crearGrabador({ st, abrir, volver, dibujar }) {
           st.voz = null; st.vozPara = "";
           return volver();
         }
+        const cambio = leerCambioYResto(texto); // «cambié 50 usdt a 75 mil» no es un gasto
+        if (cambio) { st.voz = null; irA("inicio"); abrirCambio(cambio); return dibujar(); }
         const items = leerVarios(texto, st.cfg.categorias, st.cfg.aprendidas || {});
         if (!items.length) { st.voz = { paso: "nada", texto }; return dibujar(); }
         st.voz = null;

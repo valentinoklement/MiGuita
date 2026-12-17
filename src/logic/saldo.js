@@ -106,6 +106,16 @@ export function plataNueva(viejo, monto, movs, hoy, ahora = Date.now()) {
   return { saldo, previos: movs.filter((m) => cuenta(saldo, m)) };
 }
 
+// Pasar a pesos algo que se tenía en otro lado (USDT, dólares, una inversión): es plata que ya era de la persona, así que no es un ingreso.
+// Sube lo que hay en pesos y nada más. Sin plata cargada, el número de ahora (el que salía de los ingresos) más esos pesos pasa a ser el
+// punto de partida. Devuelve lo mismo que plataNueva: la plata nueva y los movimientos que quedan adentro de ese número.
+export function sumarPesos(saldo, movs, metas, monto, hoy, ahora = Date.now()) {
+  if (saldo) return { saldo: { ...saldo, monto: saldo.monto + monto }, previos: [] };
+  const r = plataNueva(null, (tuPlata(saldoEfectivo(null, movs), movs) || 0) + monto, movs, hoy, ahora), guardado = enMetas(metas);
+  // Lo guardado en metas no estaba restado de ese número: sigue aparte, y no hay nada que preguntar.
+  return { ...r, saldo: { ...r.saldo, listo: true, vistas: guardado, aparte: guardado } };
+}
+
 /* ---------- las metas y la plata cargada ---------- */
 // Sumar a una meta mueve plata que ya se tiene: con la plata cargada, queda apartada (baja lo que te queda) sin preguntar nada.
 export function sumarAMeta(saldo, meta, monto) {

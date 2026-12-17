@@ -1,11 +1,20 @@
 // Dólar (especificación, sección 5). Valores en centavos de peso por dólar; se usa el precio de venta.
 // Cadena de respaldo: fuente elegida → la otra fuente → último valor guardado → valor manual.
+// El dólar cripto puede ser el de una app: el tipo queda «cripto:belo» y el precio lo da CriptoYa (ver precios.js). Cada app tiene su propia
+// historia de cotizaciones; si todavía no hay ninguna de esa app, vale la del cripto general (marcada estimada).
+import { dolarDeApp, appValida, nombreApp } from "./precios.js";
 
 export const TIPOS = [["oficial", "Oficial"], ["blue", "Blue"], ["mep", "MEP"], ["cripto", "Cripto"], ["tarjeta", "Tarjeta"], ["fijo", "Fijo"]];
 export const FUENTES = [["dolarapi", "DolarApi"], ["bluelytics", "Bluelytics"], ["manual", "Lo cargo yo"]];
 export const URLS = { dolarapi: "https://dolarapi.com/v1/dolares", bluelytics: "https://api.bluelytics.com.ar/v2/latest" };
 const CASA = { oficial: "oficial", blue: "blue", mep: "bolsa", cripto: "cripto", tarjeta: "tarjeta" };
-export const nombreTipo = (t) => (TIPOS.find((x) => x[0] === t) || [, t])[1];
+export const appDe = (t) => (String(t).startsWith("cripto:") ? appValida(t.slice(7)) : "");
+export const tipoBase = (t) => (String(t).startsWith("cripto:") ? "cripto" : t);
+export const nombreTipo = (t) => (appDe(t) ? "Cripto de " + nombreApp(appDe(t)) : (TIPOS.find((x) => x[0] === tipoBase(t)) || [, t])[1]);
+// Para el medio de una frase: «dólar blue», «dólar cripto de Belo».
+export const dolarDicho = (t) => "dólar " + (appDe(t) ? "cripto de " + nombreApp(appDe(t)) : t === "mep" ? "MEP" : nombreTipo(t).toLowerCase());
+const FUENTES_FIJAS = { criptoya: "CriptoYa" };
+export const nombreFuente = (f) => FUENTES_FIJAS[f] || (FUENTES.find((x) => x[0] === f) || [, f])[1];
 
 const valido = (v) => typeof v === "number" && isFinite(v) && v >= 1 && v <= 10_000_000;
 
@@ -39,6 +48,11 @@ export async function consultar(fuente, tipo, fetchFn = fetch, ms = 8000) {
 // Prueba la fuente elegida y después la otra. Devuelve { valor, fuente, fechaFuente } o null.
 export async function buscarDolar(tipo, fuente, fetchFn = fetch, ms = 8000) {
   if (tipo === "fijo" || fuente === "manual") return null;
+  if (tipo !== tipoBase(tipo)) {
+    const r = await dolarDeApp(appDe(tipo), fetchFn, ms).catch(() => null);
+    if (r) return { valor: r.valor, ...(r.compra && { compra: r.compra }), fuente: "criptoya", fechaFuente: "" };
+    try { return await consultar("dolarapi", "cripto", fetchFn, ms); } catch { return null; }
+  }
   const orden = [fuente, fuente === "dolarapi" ? "bluelytics" : "dolarapi"].filter((f) => tiene(f, tipo));
   for (const f of orden) {
     try { return await consultar(f, tipo, fetchFn, ms); } catch { /* sigue con la otra */ }
@@ -56,19 +70,33 @@ export function valorPara(fecha, tipo, cotizaciones, manual = 0) {
     const delTipo = cotizaciones.filter((c) => c.tipo === tipo).sort((a, b) => a.fecha.localeCompare(b.fecha));
     const exacta = delTipo.find((c) => c.fecha === fecha);
     if (exacta) return { valor: exacta.valor, fecha, fuente: exacta.fuente, estimado: false };
-    const antes = delTipo.filter((c) => c.fecha < fecha).pop(), despues = delTipo.find((c) => c.fecha > fecha);
-    const c = antes || despues;
+    // Recién elegida una app no hay historia suya: para los otros días vale la del cripto general (el del mismo día antes que otro de la app).
+    const general = tipo !== tipoBase(tipo) ? cotizaciones.filter((c) => c.tipo === tipoBase(tipo)) : [], mismoDia = general.find((c) => c.fecha === fecha);
+    const todas = [...general, ...delTipo].sort((a, b) => a.fecha.localeCompare(b.fecha)); // en el mismo día, el de la app va último
+    const antes = todas.filter((c) => c.fecha < fecha).pop(), despues = delTipo.find((c) => c.fecha > fecha) || todas.find((c) => c.fecha > fecha);
+    const c = mismoDia || antes || despues;
     if (c) return { valor: c.valor, fecha: c.fecha, fuente: c.fuente, estimado: true };
   }
   return manual > 0 ? { valor: manual, fecha, fuente: "manual", estimado: false } : null;
 }
 
+// El dólar que eligió la persona (cfg.dolar), para una fecha. Es lo que usan todas las pantallas.
+// Con «Lo cargo yo», su valor manda: antes se seguía usando la última cotización traída de internet, aunque escribiera otro número.
+export function dolarElegido(cfg, fecha, cotizaciones) {
+  if (cfg.fuente === "manual" && cfg.manual > 0) return { valor: cfg.manual, fecha, fuente: "manual", estimado: false };
+  return valorPara(fecha, cfg.tipo, cotizaciones, cfg.manual);
+}
+
 // Dólares (centavos) a pesos (centavos).
 export const aPesos = (usd, valor) => Math.round(usd * valor / 100);
 
+const minutos = (h) => { const [a, b] = String(h || "00:00").split(":").map(Number); return (a || 0) * 60 + (b || 0); };
 // Toca buscar el dólar de hoy: no es fijo ni manual, todavía no hay valor de hoy y ya pasó la hora elegida.
 export function tocaActualizar(cfg, cotizaciones, hoy, hora) {
   if (cfg.tipo === "fijo" || cfg.fuente === "manual") return false;
-  if (cotizaciones.some((c) => c.fecha === hoy && c.tipo === cfg.tipo)) return false;
+  const deHoy = cotizaciones.find((c) => c.fecha === hoy && c.tipo === cfg.tipo);
+  // El de una app se mira seguido (es para saber a cuánto está ahora): cada una hora.
+  if (deHoy) return cfg.tipo !== tipoBase(cfg.tipo) && minutos(hora) - minutos(deHoy.hora) >= 60;
+  if (cfg.tipo !== tipoBase(cfg.tipo)) return true;
   return hora >= (cfg.hora || "00:00");
 }

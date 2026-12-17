@@ -85,6 +85,11 @@ test("pasar a pesos y cuándo toca actualizar", () => {
   assert.equal(D.tocaActualizar(cfg, [{ fecha: "2026-10-31", tipo: "blue" }], "2026-10-31", "12:00"), false);
   assert.equal(D.tocaActualizar(cfg, [{ fecha: "2026-10-31", tipo: "oficial" }], "2026-10-31", "12:00"), true, "cambió de tipo");
   assert.equal(D.tocaActualizar({ ...cfg, fuente: "manual" }, [], "2026-10-31", "12:00"), false);
+  // El de una app: a cualquier hora si no hay, y de nuevo cuando pasó una hora.
+  const belo = { ...cfg, tipo: "cripto:belo" }, deHoy = [{ fecha: "2026-10-31", tipo: "cripto:belo", hora: "12:10" }];
+  assert.equal(D.tocaActualizar(belo, [], "2026-10-31", "07:00"), true);
+  assert.equal(D.tocaActualizar(belo, deHoy, "2026-10-31", "13:09"), false);
+  assert.equal(D.tocaActualizar(belo, deHoy, "2026-10-31", "13:10"), true);
 });
 
 test("avisos: cantidad, racha, presupuesto, no molestar y máximo 3", () => {

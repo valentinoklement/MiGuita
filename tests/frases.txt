@@ -465,3 +465,37 @@ me devolvieron 5000 en la tarjeta de crédito
 pagué la visa con crédito 10000
 vacaciones nafta 30000
 super vacaciones 40000
+# En dólares (2026-12-16): USDT y USDC son dólares, y ahí el punto con uno o dos números después es de centavos
+20 usdt spotify
+usdt 20 spotify
+usd20 spotify
+100 usdc claude
+me entraron 500 usdt
+30 u$d steam
+u$d 30 steam
+100 dls hotel
+4.99 usd spotify
+usd 4.99 spotify
+4,99 usd spotify
+usd 1.500 notebook
+gasté 100 en dólares
+gasté 1500 en dólares para el viaje
+spotify 4.99 usd y netflix 10 usd
+invertí 200 lucas en dólares
+metí 500 mil en usdt
+compré 150000 en dólares
+compré usdt 50000
+remera 50 usdt zapas 75000
+nafta 20 mil, 5 dólares de spotify
+super 20 lucas, 15 usd netflix
+nafta 2 mil 500
+2 x 20 usd remeras
+3 x 4.99 usd juegos
+2x10 usdt juegos
+3 x 2000 birras
+hosting 1,234.56 usd
+notebook 2 mil 500 dólares
+compré usdt 5000 pesos
+usdt 331.50 spotify
+gasté 150.25 en dólares
+usdc 120.50 hosting

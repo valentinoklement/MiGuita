@@ -5,19 +5,20 @@ import { navegadorActual } from "./primera.js";
 import { puedeGrabar } from "./voz.js";
 import { Art } from "../art/art.js";
 import { COLORES_PLATA } from "../art/extra.js";
-import { limpiar as limpiarPlatas, vistas as vistasPlata, elegirVista, totalDe, enPesos, etiquetaDe, letraDe } from "../logic/platas.js";
+import { limpiar as limpiarPlatas, vistas as vistasPlata, elegirVista, totalDe, enPesos, etiquetaDe, letraDe, cambioDe, appDelPrecio, sinPrecio } from "../logic/platas.js";
+import { nombreApp } from "../logic/precios.js";
 import { formatear, evaluar } from "../logic/dinero.js";
 import { RESPALDO, BILLETERAS, BILLETERA_GENERAL } from "../logic/categorias.js";
 import { sumarDias, cambiarMes, delMes, referencia, resumenMes, gastosPor, gastosPorDia, estadoMiguita, porDiaAgrupado } from "../logic/mes.js";
 import { infoRacha, apretado, PREMIOS } from "../logic/racha.js";
 import { estadoPresupuestos, estadoConPresupuestos, resumenDeudas, restante, fijosPorConfirmar, mesPendiente } from "../logic/plan.js";
-import { valorPara, aPesos, nombreTipo } from "../logic/dolar.js";
+import { dolarElegido, aPesos, nombreTipo, dolarDicho, appDe } from "../logic/dolar.js";
 import { mesParaMostrar } from "../logic/tumes.js";
 import { EN_PRUEBA } from "../logic/buzon.js";
 import { ICONO_BILLETERA } from "./importar.js";
 import { idsDeTarjeta, paraGastos, sinCubrir, comprasPosibles, pagoParaElegir, pagoParaSaldar, restoSiEligen } from "../logic/tarjeta.js";
 import { repetidos } from "../logic/repetidos.js";
-import { limpiarDibujo, caminoDe, puntosDe, COLORES_DIBUJO, NOMBRES_COLOR, ANCHO, ALTO, ANCHO_COLOR, ANCHO_LINEA, MAX_TRAZOS, MAX_PUNTOS } from "../logic/iconos.js";
+import { limpiarDibujo, capasDe, puntosDe, COLORES_DIBUJO, NOMBRES_COLOR, GROSORES, GROSOR_INICIAL, ANCHO, ALTO, MAX_TRAZOS, MAX_PUNTOS } from "../logic/iconos.js";
 
 const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
@@ -30,6 +31,8 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 /* ---------- ayudas ---------- */
 export function crearVistas(st, hoy) {
   const plata = (c, o = {}) => formatear(c, { ...o, oculto: st.cfg.ocultar });
+  // Lo que sale de un precio (dólares, cripto, acciones) es aproximado: se muestra sin centavos.
+  const entero = (c) => Math.round(c / 100) * 100;
   const cat = (id) => st.cfg.categorias.gasto.find((c) => c.id === id) || st.cfg.categorias.ingreso.find((c) => c.id === id);
   const nombreCat = (id) => cat(id)?.nombre || "Otros";
   // El ícono de una categoría: el que eligió o dibujó la persona, o el de siempre. Todas las pantallas lo sacan de acá.
@@ -67,7 +70,7 @@ export function crearVistas(st, hoy) {
   const enUsd = (x) => x.usd ? " · " + formatear(x.usd.monto, { moneda: "US$ ", oculto: st.cfg.ocultar }) : "";
   const subInicio = (x) => nombreCat(x.categoria) + " · " + nombreDia(x.fecha) + enUsd(x);
   const subLista = (x) => [nombreCat(x.categoria), nombreMedio(x.medio)].filter(Boolean).join(" · ") + enUsd(x);
-  const dolarDe = (fecha) => valorPara(fecha, st.cfg.dolar.tipo, st.cotizaciones, st.cfg.dolar.manual);
+  const dolarDe = (fecha) => dolarElegido(st.cfg.dolar, fecha, st.cotizaciones);
 
   const hayEjemplo = () => ["movs", "presupuestos", "metas", "deudas", "fijos", "compras"].some((k) => st[k].some((x) => x.id.startsWith("ej_")));
   // Lo que cuenta como gastado: sin contar dos veces una compra con crédito y el pago de la tarjeta (ver logic/tarjeta.js).
@@ -80,7 +83,7 @@ export function crearVistas(st, hoy) {
     return estadoConPresupuestos(estadoMiguita(r.ingresos, r.gastos), estadoPresupuestos(st.presupuestos, movsGasto(), mes));
   }
   const motivosApretado = () => apretado(movsGasto(), hoy, st.presupuestos,
-    resumenDeudas(st.deudas, hoy).activas.filter((d) => d.tipo === "debo").map((d) => ({ restante: restante(d) })), nombreCat);
+    resumenDeudas(st.deudas, hoy).activas.filter((d) => d.tipo === "debo").map((d) => ({ restante: d.moneda === "USD" ? aPesos(restante(d), dolarDe(hoy)?.valor || 0) : restante(d) })), nombreCat);
 
   const MIC = '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>';
 
@@ -97,6 +100,21 @@ export function crearVistas(st, hoy) {
     return crd(`<b class="pregunta">Tenela a mano en tu celu</b><div class="sub">Instalala y se abre desde un ícono, como cualquier app.</div>${verComo}`, "aviso");
   }
 
+  // «subió $3.200 desde ayer»: cuánto cambió en pesos algo que tiene precio (cambioDe en platas.js). "" si no hay con qué comparar.
+  function cambioTexto(c) {
+    if (!c) return "";
+    const desde = c.fecha === sumarDias(hoy, -1) ? "ayer" : "el " + c.fecha.slice(8, 10) + "/" + c.fecha.slice(5, 7);
+    return Math.abs(c.parte) < 0.0005 ? "igual que " + desde : (c.pesos > 0 ? "subió " : "bajó ") + plata(entero(Math.abs(c.pesos))) + " desde " + desde;
+  }
+  // El dólar de la app que eligió (Belo, Binance…), siempre a la vista en Inicio. Solo si eligió una en Ajustes › Dólar.
+  function dolarFijo() {
+    const tipo = st.cfg.dolar.tipo, app = appDe(tipo);
+    if (!app) return "";
+    const c = dolarDe(hoy), hoyC = st.cfg.dolar.fuente !== "manual" && st.cotizaciones.find((x) => x.id === hoy + "|" + tipo);
+    return `<button class="dolar-fijo" data-act="abrir" data-v="dolar"><span>Dólar en ${esc(nombreApp(app))}</span>` +
+      (c ? `<b>${formatear(c.valor)}</b>` + (hoyC?.compra ? `<small>si vendés, ${formatear(hoyC.compra)}</small>` : c.estimado ? `<small>del ${c.fecha.slice(8, 10)}/${c.fecha.slice(5, 7)}</small>` : "") : `<small>${st.dolarCargando ? "buscando…" : "sin precio todavía"}</small>`) + `<i aria-hidden="true">›</i></button>`;
+  }
+
   /* ---------- la tarjeta del número de Inicio ---------- */
   // Con una sola plata es un botón que lleva al detalle. Con varias, arriba del número van los puntitos de colores y tocarlo pasa a la siguiente.
   function tarjetaPlata(conPlata, r, actual, guiando, saldo) {
@@ -104,7 +122,7 @@ export function crearVistas(st, hoy) {
     const vs = (st.vistasPlata = actual && !guiando ? vistasPlata(platas, { conPesos: conPlata }) : ["pesos"]);
     const vista = elegirVista(vs, st.cfg.vistaPlata), varias = vs.length > 1, pos = vs.indexOf(vista);
     const usd = (c) => formatear(c, { moneda: "US$ ", oculto: st.cfg.ocultar });
-    const cot = dolarDe(hoy), dolar = cot?.valor || 0, conDolar = "dólar " + nombreTipo(st.cfg.dolar.tipo).toLowerCase();
+    const cot = dolarDe(hoy), dolar = cot?.valor || 0, conDolar = esc(dolarDicho(st.cfg.dolar.tipo)), precios = st.cfg.precios || {};
     const delMes = conPlata ? enElMes(saldo, st.movs, st.mes, st.metas, idsTarjeta()) : null;
     const claseDe = (id) => (id === "total" ? "pd-total" : id === "pesos" ? "pd-pesos" : "pd-" + platas.items.find((x) => x.id === id).color);
     const nombreDe = (id) => (id === "total" ? "Todo junto" : id === "pesos" ? "Pesos" : esc(platas.items.find((x) => x.id === id).nombre));
@@ -113,17 +131,22 @@ export function crearVistas(st, hoy) {
 
     let dibujo, titulo, numero, abajo;
     if (vista === "total") {
-      const t = totalDe(platas, delMes?.usar ?? 0, dolar);
-      dibujo = Art.platasTodo(); titulo = "Todo junto"; numero = plata(t.pesos);
+      // El pan es toda la plata junta (pedido del usuario, 2026-12-16): se va comiendo con lo que gastás en el mes, igual que cuando hay una sola.
+      const usar = delMes?.usar ?? 0, t = totalDe(platas, usar, dolar, precios), hubo = t.pesos - usar + (delMes?.hubo ?? usar);
+      dibujo = Art.pan(t.pesos <= 0 ? 0 : platas.ocultas.includes("pesos") || hubo <= 0 ? 1 : Math.min(1, t.pesos / hubo)); titulo = "Todo junto"; numero = plata(platas.items.some((x) => x.moneda === "USD") ? entero(t.pesos) : t.pesos);
       const metas = apartado(saldo, st.metas);
-      abajo = (t.sinDolar ? "Falta el valor del dólar" : t.usd !== null ? "≈ " + usd(t.usd) : "En pesos") + (metas ? ` · aparte, ${plata(metas)} en metas` : "");
+      abajo = (t.sinDolar ? "Falta el valor del dólar" : t.faltan ? "Falta sumar " + esc(t.faltan.join(" y ")) + ": no tengo el precio" : t.usd !== null ? "≈ " + usd(entero(t.usd)) : "En pesos") + (metas ? ` · aparte, ${plata(metas)} en metas` : "");
     } else if (vista !== "pesos") {
-      const x = platas.items.find((y) => y.id === vista), v = enPesos(x, dolar);
-      dibujo = Art.platas(COLORES_PLATA[x.color], letraDe(x)); titulo = esc(x.nombre); numero = formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
-      abajo = x.moneda !== "USD" ? (x.fecha === hoy ? "Actualizada hoy" : x.fecha ? "Actualizada el " + x.fecha.slice(8, 10) + "/" + x.fecha.slice(5, 7) : "En pesos") : v === null ? "Falta el valor del dólar" : `≈ ${plata(v)} · ${conDolar}`;
+      const x = platas.items.find((y) => y.id === vista), v = enPesos(x, dolar, precios), cambio = cambioTexto(cambioDe(x, dolar, precios));
+      dibujo = Art.platas(COLORES_PLATA[x.color], letraDe(x)); titulo = esc(x.nombre); numero = x.cosas ? (v === null ? "Sin precio" : plata(entero(v))) : formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
+      const app = appDelPrecio(x, precios);
+      if (x.cosas) abajo = (x.cosas.length > 4 ? x.cosas.length + (x.tipo === "acc" ? " acciones" : " monedas") : esc(x.cosas.map((c) => c.t).join(", "))) + (v === null ? " · falta traer el precio" : sinPrecio(x, dolar, precios).length ? " · falta sumar " + sinPrecio(x, dolar, precios).join(", ") : cambio ? " · " + cambio : dolar ? " · ≈ " + usd(entero(v * 100 / dolar)) : "");
+      else if (app !== null && v !== null) abajo = `≈ ${plata(entero(v))} · ${app ? "en " + nombreApp(app) : "dólar cripto"}${cambio ? " · " + cambio : ""}`;
+      else abajo = x.moneda !== "USD" ? (x.fecha === hoy ? "Actualizada hoy" : x.fecha ? "Actualizada el " + x.fecha.slice(8, 10) + "/" + x.fecha.slice(5, 7) : "En pesos") : v === null ? "Falta el valor del dólar" : `≈ ${plata(entero(v))} · ${conDolar}`;
     } else if (conPlata) {
       const { usar, gastado, neto, tarjeta } = delMes, de = deCuanto(delMes);
-      dibujo = Art.pan(parteDePlata(saldo, st.movs, st.mes, st.metas, idsTarjeta())); titulo = usar < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(usar));
+      // Con «Todo junto» a la vista, el pan es de él y los pesos son una moneda más.
+      dibujo = vs.includes("total") ? Art.platas("#5BB5E6", "$") : Art.pan(parteDePlata(saldo, st.movs, st.mes, st.metas, idsTarjeta())); titulo = usar < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(usar));
       // Una sola frase con la cuenta. «De $Y» solo cuando da: Y − lo gastado = lo que te queda (deCuanto). Con algo sin pagar en la tarjeta,
       // la frase lo dice: esa plata sigue en «Te queda», pero ya tiene destino. Si se pagó la tarjeta de compras de antes, también.
       const partes = [];
@@ -163,7 +186,7 @@ export function crearVistas(st, hoy) {
     let h = `<div class="top"><div><small>${mesNav()}` +
       `<button class="eyeb" data-act="ocultar" aria-pressed="${st.cfg.ocultar}" aria-label="${st.cfg.ocultar ? "Mostrar montos" : "Ocultar montos"}">${Art.icono(st.cfg.ocultar ? Art.OJO_TAPADO : Art.OJO)}</button></small>` +
       `<h1>Hola${nombre ? ", " + esc(nombre) : ""}${guiando ? "" : `<button class="preg txt" data-act="ayuda" data-v="inicio">¿Cómo se usa?</button>`}</h1>` +
-      `<div class="racha-fila"><button class="racha" data-act="abrir" data-v="racha" aria-label="Ver tu racha">${Art.minion()}<span>${ra.actual ? ra.actual + (ra.actual === 1 ? " día" : " días") + (ra.hoyHecho ? "" : " · anotá hoy y sigue") : "Empezá tu racha"}</span></button>` +
+      `<div class="racha-fila"><button class="racha" data-act="abrir" data-v="racha" aria-label="Ver tu racha">${Art.premio(Art.premioDe(ra.actual))}<span>${ra.actual ? ra.actual + (ra.actual === 1 ? " día" : " días") + (ra.hoyHecho ? "" : " · anotá hoy y sigue") : "Empezá tu racha"}</span></button>` +
       // Los primeros días, un botoncito para ver el tutorial de los personajes. Después sigue en Ajustes.
       (!guiando && st.cfg.primeraVez && sumarDias(st.cfg.primeraVez, DIAS_BOTON_TUTORIAL) > hoy ? `<button class="tuto-chip" data-act="abrir" data-v="tutorial">Ver tutorial</button>` : "") + `</div>` +
       `</div><button class="miguita-toque${st.chiste ? " salta" + (st.chiste.n % 2) + (st.chiste.giro ? " gira" : "") : ""}" data-act="tocarMiguita" aria-label="Tocar a Miguita">` +
@@ -174,6 +197,9 @@ export function crearVistas(st, hoy) {
       `<span class="msg">${peor.nivel === "pasado" ? "Superaste el tope de " : "Estás llegando al tope de "}${esc(nombreCat(peor.categoria))}.</span>` +
       `<span class="sub">Gastaste ${plata(peor.gastado)} de ${plata(peor.tope)}.${peor.nivel === "pasado" ? " Pasa: el mes que viene arranca de cero." : ""}</span></button>`;
 
+    // Un salto grande del dólar espera el sí de la persona: hasta entonces se usa el valor viejo, así que no puede quedar escondido en Ajustes.
+    if (st.dolarPendiente) h += crd(`<b class="pregunta">El dólar pasó de ${formatear(st.dolarPendiente.anterior)} a ${formatear(st.dolarPendiente.valor)}</b><div class="sub">Es un salto grande. ¿Uso el nuevo?</div>` +
+      `<div class="chips"><button class="pp" data-act="confirmarDolar" aria-pressed="true">Sí, usarlo</button><button class="pp" data-act="descartarDolar">No</button></div>`, "aviso");
     if (st.regaloRacha) h += crd(`<div class="crow">${Art.salvavidas}<div class="cr"><b class="pregunta">¡Te salvamos la racha!</b><div class="sub">Por ser de los primeros en probar MiGuita, te regalamos un salvavidas: tus ${ra.actual} días siguen en pie. Es uno solo, así que cuidala.</div></div></div>` +
       `<div class="chips"><button class="pp" data-act="regaloListo" aria-pressed="true">¡Gracias!</button></div>`, "aviso");
     if (!st.persistente) h += crd(`<div class="msg" role="alert">Este navegador no deja guardar: lo que anotes se pierde al cerrar.</div>`);
@@ -259,7 +285,7 @@ export function crearVistas(st, hoy) {
     // Un solo número y, debajo, la cuenta en una frase: así se entiende de dónde sale sin tocar nada. El detalle está en Resumen.
     const miPlata = tuPlata(conPlataEfectiva, st.movs);
     const conPlata = actual && miPlata !== null && !guiando;
-    h += tarjetaPlata(conPlata, r, actual, guiando, conPlataEfectiva);
+    h += tarjetaPlata(conPlata, r, actual, guiando, conPlataEfectiva) + (guiando || !actual ? "" : dolarFijo());
 
     const conMic = !guiando && puedeGrabar();
     const hayPlatas = limpiarPlatas(st.cfg.platas).items.length > 0;
@@ -349,7 +375,7 @@ export function crearVistas(st, hoy) {
     const fila2 = (t, v, primera) => `<div class="row${primera ? " f" : ""}"><span>${t}</span><span>${v}</span></div>`;
     // Lo que falta pagar de la tarjeta ya tiene destino: no entra en lo que se puede gastar por día.
     const porDia = (() => { const usar = !actual ? 0 : d ? d.queda - d.debeTarjeta : r.teQueda; return usar > 0 ? `<div class="sub">Podés gastar ${plata(Math.floor(usar / r.faltan / 100) * 100)} por día hasta fin de mes.</div>` : ""; })();
-    const enDolares = (() => { const v = dolarDe(referencia(st.mes, hoy)); return v && r.gastos ? `<div class="sub">≈ ${formatear(Math.round(r.gastos * 100 / v.valor), { moneda: "US$ ", oculto: st.cfg.ocultar }).replace(/,\d\d$/, "")} gastados · dólar ${nombreTipo(st.cfg.dolar.tipo).toLowerCase()} ${formatear(v.valor)}</div>` : ""; })();
+    const enDolares = (() => { const v = dolarDe(referencia(st.mes, hoy)); return v && r.gastos ? `<div class="sub">≈ ${formatear(Math.round(r.gastos * 100 / v.valor), { moneda: "US$ ", oculto: st.cfg.ocultar }).replace(/,\d\d$/, "")} gastados · ${esc(dolarDicho(st.cfg.dolar.tipo))} ${formatear(v.valor)}</div>` : ""; })();
     let h = back("Inicio") + hdr(mesNav(), "Resumen", estadoDelMes(st.mes, r), "resumen") + (d ?
       crd(lbl("De dónde sale lo que te queda") + (d.tenias > 0 ? fila2("Empezaste con", plata(d.tenias), true) : "") +
         (d.entro ? fila2("Te entró", plata(d.entro, { signo: true }), d.tenias <= 0) : "") + (d.gasto ? fila2("Gastaste", plata(-d.gasto), d.tenias <= 0 && !d.entro) : "") +
@@ -394,7 +420,10 @@ export function crearVistas(st, hoy) {
     }
     const iProx = Art.PREMIOS.findIndex((p) => p.dias === ra.proximo);
     const motivos = motivosApretado();
-    return back("Inicio") + hdr("Tu racha", ra.actual + (ra.actual === 1 ? " día" : " días"), "ok", "racha") +
+    // Arriba va lo último que horneó con la racha de ahora: arranca con el miñón y va cambiando con cada premio. Si se corta, vuelve a empezar.
+    const iGana = Art.premioDe(ra.actual), camino = Art.PREMIOS.map((p, i) => `<span class="paso-h${i === iGana ? " on" : ""}">${Art.premio(i, i <= iGana)}<small>${i ? p.dias + " días" : "Arranque"}</small></span>`).join("");
+    return back("Inicio") + hdr("Tu racha", ra.actual + (ra.actual === 1 ? " día" : " días"), "", "racha").replace(/<\/div>$/, "") + `<span class="racha-pan" role="img" aria-label="Vas por: ${esc(Art.PREMIOS[iGana].nombre)}">${Art.premio(iGana)}</span></div>` +
+      crd(lbl("Tu horno") + `<div class="horno">${camino}</div><div class="sub">Vas por ${PREMIO_TEXTO[Art.PREMIOS[iGana].dias]}. Es lo que se ve arriba, también en Inicio, y cambia con cada premio que ganás.</div>`) +
       crd(lbl("Ingredientes de esta semana") + `<div class="ings">${[0, 1, 2, 3, 4, 5, 6].map((i) => Art.ingrediente(i, i < enSemana)).join("")}</div>` +
         `<div class="sub">${ra.hoyHecho ? "Hoy ya sumaste tu ingrediente." : "Anotá tus gastos del día y se suma un ingrediente."}</div>`) +
       (ra.proximo ? crd(lbl("Próximo premio") + `<div class="crow">${iProx >= 0 ? Art.premio(iProx).replace("<svg", '<svg class="st"') : ""}<div class="cr"><div class="row f" style="padding:0 0 3px;min-height:0"><span>${PREMIO_TEXTO[ra.proximo].replace(/^(un|una) /, "").replace(/^./, (c) => c.toUpperCase())} · ${ra.proximo} días</span><span>faltan ${ra.proximo - ra.actual}</span></div>${Art.barra(ra.actual / ra.proximo)}</div></div>`) : "") +
@@ -569,17 +598,20 @@ export function crearVistas(st, hoy) {
   function dibujoCat() {
     const c = catEditada(), d = st.dibujo;
     if (!c || !d) return back("Categorías");
-    const limpio = limpiarDibujo(d), camino = limpio ? limpio.t.map(caminoDe).join("") : "";
+    const limpio = limpiarDibujo(d), capas = limpio ? capasDe(limpio) : [];
+    const grosor = GROSORES[st.trazoG] ? st.trazoG : GROSOR_INICIAL;
     const color = Number.isInteger(d.c) && COLORES_DIBUJO[d.c] ? d.c : 0; // solo un número de la lista llega a la pantalla
-    const trazos = camino ? `<g class="fl"><path d="${camino}" stroke="${COLORES_DIBUJO[limpio.c]}" stroke-width="${ANCHO_COLOR}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>` +
-      `<g class="ln" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${camino}" stroke-width="${ANCHO_LINEA}"/></g>` : "";
+    const trazos = limpio ? `<g class="fl">${capas.map((x) => `<path d="${x.d}" stroke="${COLORES_DIBUJO[limpio.c]}" stroke-width="${x.color}" fill="none" stroke-linecap="round" stroke-linejoin="round"${x.corre[0] ? ` transform="translate(${x.corre.join(" ")})"` : ""}/>`).join("")}</g>` +
+      `<g class="ln" fill="none" stroke-linecap="round" stroke-linejoin="round">${capas.map((x) => `<path d="${x.d}" stroke-width="${x.linea}"/>`).join("")}</g>` : "";
     const lleno = limpio && (limpio.t.length >= MAX_TRAZOS || puntosDe(limpio.t) >= MAX_PUNTOS);
     return back("Ícono") + hdr(esc(c.nombre), "Dibujá tu ícono") +
       `<div class="sub">Con el dedo, adentro del cuadro. Queda chiquito: mejor pocas líneas y grandes.</div>` +
-      `<div class="lienzo pp" data-lienzo data-c="${color}"><svg viewBox="0 0 ${ANCHO} ${ALTO}" role="img" aria-label="Lienzo para dibujar el ícono${limpio ? ", con " + limpio.t.length + (limpio.t.length === 1 ? " trazo" : " trazos") : ", vacío"}">${trazos}</svg></div>` +
+      `<div class="lienzo pp" data-lienzo data-c="${color}" data-g="${grosor}"><svg viewBox="0 0 ${ANCHO} ${ALTO}" role="img" aria-label="Lienzo para dibujar el ícono${limpio ? ", con " + limpio.t.length + (limpio.t.length === 1 ? " trazo" : " trazos") : ", vacío"}">${trazos}</svg></div>` +
       (lleno ? `<div class="hint">El dibujo está lleno. Deshacé algún trazo para seguir.</div>` : "") +
       `<div class="dib-fila"><div class="cat pp dib-muestra" aria-hidden="true">${limpio ? Art.dibujoPropio(limpio) : Art.iconoDeLista("otros")}${esc(c.nombre.split("/")[0])}</div>` +
       `<div class="chips"><button class="pp" data-act="trazoDeshacer">Deshacer</button><button class="pp" data-act="trazoBorrar">Borrar todo</button></div></div>` +
+      lbl("Tamaño del trazo") + `<div class="colores grosores" role="group" aria-label="Tamaño del trazo">` + GROSORES.map(([n, a], i) =>
+        `<button class="pp grosor" data-act="dibujoGrosor" data-v="${i}" aria-pressed="${grosor === i}"><span style="height:${Math.round(a * 2.6)}px" aria-hidden="true"></span>${n}</button>`).join("") + `</div>` +
       lbl("Color") + `<div class="colores" role="group" aria-label="Color">` + COLORES_DIBUJO.map((col, i) =>
         `<button class="pp color" data-act="dibujoColor" data-v="${i}" aria-pressed="${color === i}" aria-label="${NOMBRES_COLOR[i]}"><span style="background:${col}"></span></button>`).join("") + `</div>` +
       `<button class="btn pp w" data-act="dibujoListo">Usar este dibujo</button>`;
@@ -603,9 +635,11 @@ export function crearVistas(st, hoy) {
     const s = st.hoja;
     const total = s.tocada ? evaluar(s.expr) : s.centavos;
     const usd = s.moneda === "USD";
-    const cot = usd ? dolarDe(st.cfg.dolar.conversion === "hoy" ? hoy : s.fecha) : null;
+    // Al corregir uno ya anotado sin tocar el monto ni la fecha, vale el dólar con el que se anotó (ver «guardar» en app.js).
+    const era = s.modo === "editar" && st.movs.find((x) => x.id === s.id), igual = usd && era?.usd?.monto === total && era.fecha === s.fecha;
+    const cot = igual ? { valor: era.usd.valor, estimado: false } : usd ? dolarDe(st.cfg.dolar.conversion === "hoy" ? hoy : s.fecha) : null;
     const cuenta = /[+−]/.test(s.expr.replace(/^−/, "")) ? s.expr.replace(/([+−])/g, " $1 ") : (s.detalle || (s.tipo === "ingreso" ? "ingreso" : "gasto"));
-    const tecla = (t) => `<button class="key pp" data-act="tecla" data-v="${t}"${t === "⌫" ? ' aria-label="Borrar un número"' : t === "−" ? ' aria-label="Menos"' : ""}>${t}</button>`;
+    const tecla = (t) => `<button class="key pp" data-act="tecla" data-v="${t}"${t === "⌫" ? ' aria-label="Borrar un número"' : t === "−" ? ' aria-label="Menos"' : t === "," ? ' aria-label="Coma, para los centavos"' : ""}>${t}</button>`;
     const fechas = [[hoy, "Hoy"], [sumarDias(hoy, -1), "Ayer"], [sumarDias(hoy, -2), "Anteayer"]];
     const otra = !fechas.some((f) => f[0] === s.fecha);
     const cats = st.cfg.categorias[s.tipo].filter((c) => !c.oculta || c.id === s.categoria);
@@ -615,7 +649,7 @@ export function crearVistas(st, hoy) {
     return `<div class="sheet-bg" data-act="fondo"><div class="sheet" role="dialog" aria-modal="true" aria-label="${editar ? "Editar movimiento" : "Anotar un " + s.tipo}">` +
       `<button class="back" data-act="cerrarHoja">‹ Cancelar</button>` +
       `<div class="top"><div class="chipcol">${chips("tipo", [["gasto", "Gasto"], ["ingreso", "Ingreso"]], s.tipo, "Tipo")}${chips("monedaHoja", [["ARS", "$"], ["USD", "US$"]], s.moneda, "Moneda")}</div>` +
-      `<div class="amount"><small>${esc(usd ? (cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · dólar " + nombreTipo(st.cfg.dolar.tipo).toLowerCase() + " " + formatear(cot.valor) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Más › Dólar") : cuenta)}</small><div class="big" aria-live="polite">${formatear(total, { moneda: usd ? "US$ " : "$" })}</div></div></div>` +
+      `<div class="amount"><small>${esc(usd ? (cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + formatear(cot.valor) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Ajustes › Dólar") : cuenta)}</small><div class="big" aria-live="polite">${formatear(total, { moneda: usd ? "US$ " : "$" })}</div></div></div>` +
       lbl("Categoría") + `<div class="cats" role="group" aria-label="Categoría">` +
       cats.map((c) => `<button class="cat pp" data-act="cat" data-v="${esc(c.id)}" aria-pressed="${c.id === s.categoria}">${Art.iconoDeCategoria(c)}${esc(c.nombre.split("/")[0])}</button>`).join("") + "</div>" +
       lbl("Medio de pago") + chips("medio", medios.map((m) => [m.id, m.nombre]), s.medio, "Medio de pago") +
@@ -625,7 +659,7 @@ export function crearVistas(st, hoy) {
       `<div class="quick"><div class="pp"><input data-act="detalle" value="${esc(s.detalle)}" placeholder="Detalle (opcional)" aria-label="Detalle" maxlength="80"></div></div>` +
       (s.error ? `<div class="msg" role="alert">${esc(s.error)}</div>` : "") +
       `<div class="pie"><div class="pad">${tecla("7")}${tecla("8")}${tecla("9")}${tecla("⌫")}${tecla("4")}${tecla("5")}${tecla("6")}${tecla("+")}${tecla("1")}${tecla("2")}${tecla("3")}` +
-      `<button class="key pp ok" data-act="guardar">Guardar</button>${tecla("000")}${tecla("0")}${tecla("−")}</div>` +
+      `<button class="key pp ok" data-act="guardar">Guardar</button>${usd ? tecla(",") : tecla("000")}${tecla("0")}${tecla("−")}</div>` +
       (editar ? `<button class="btn pp w alt del" data-act="borrarMov">${st.confirmar === "mov" ? "Tocá de nuevo para borrar" : "Borrar este movimiento"}</button>` : "") +
       `</div></div></div>`;
   }
@@ -660,7 +694,7 @@ export function crearVistas(st, hoy) {
       (abierto ? st.repetidos.map((x, i) => `<button class="pp repe" data-act="repetir" data-v="${i}" aria-label="Anotar de nuevo ${esc(x.detalle)}, ${plata(x.monto)}"><span>${esc(x.detalle)}</span> <b>${plata(x.monto)}</b></button>`).join("") : "") + `</div>`;
   }
 
-  return { inicio, cartelInstalar, movimientos, idsTarjeta, movsGasto, comprasTarjeta, resumen, racha, festejo, mas, cargarPlata, personalizacion, hayEjemplo, categorias, editarCat, elegirIconoCat, dibujoCat, aprendidas, hoja, nombreCat, iconoCat: iconoDe, nombreMedio, nombreDia, mesTexto, plata, motivosApretado, estadoDelMes,
+  return { inicio, cartelInstalar, movimientos, idsTarjeta, movsGasto, comprasTarjeta, resumen, racha, festejo, mas, cargarPlata, personalizacion, hayEjemplo, categorias, editarCat, elegirIconoCat, dibujoCat, aprendidas, hoja, nombreCat, iconoCat: iconoDe, cambioTexto, entero, nombreMedio, nombreDia, mesTexto, plata, motivosApretado, estadoDelMes,
     guia, ayuda, ayudaHoja,
     ayudas: { back, hdr, lbl, crd, chips, interruptor, preg } };
 }

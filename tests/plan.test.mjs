@@ -13,6 +13,13 @@ test("montos escritos en formularios", () => {
   assert.equal(leerMonto("$ 1.200.000,50"), 120000050);
   assert.equal(leerMonto("35000"), 3500000);
   assert.equal(leerMonto("0"), 0);
+  assert.deepEqual(["4.99", "150.5", "0.50", "1,234.56", "1.250", "12.500.000", "331.50871234", "331,50871234", "0.125"].map((t) => leerMonto(t, true)), [499, 15050, 50, 123456, 125000, 1250000000, 33151, 33151, 13], "en dólares, el punto es de centavos");
+  // En pesos no: al corregir «350.000» en el campo se pasa por estos dos, y tienen que seguir siendo lo que parecen.
+  assert.deepEqual(["350.0000", "350.00", "1000.000"].map((t) => leerMonto(t)), [350000000, 3500000, 100000000]);
+  for (const c of [125000, 1250, 123456789, 35000000]) {
+    assert.equal(leerMonto(montoEnCampo(c, true), true), c, "ida y vuelta en dólares");
+    if (c % 100 === 0) assert.equal(leerMonto(montoEnCampo(c, true) + "0", true), c * 10, "y agregarle un cero lo multiplica por diez");
+  }
   for (const malo of ["", "abc", "-5", "1,234", "12.5.6,1,2", "1e5"]) assert.equal(leerMonto(malo), null, malo);
   assert.equal(montoEnCampo(7000000), "70.000");
   assert.equal(montoEnCampo(1250), "12,50");

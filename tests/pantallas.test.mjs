@@ -24,7 +24,7 @@ function estado() {
     histJ: "j", pendiente: g, nombreNuevo: "", aliasQuien: "", yoElegido: "" };
 }
 
-test("ningún nombre ajeno se dibuja como HTML", () => {
+test("ningún nombre ajeno se dibuja como HTML", async () => {
   const st = estado(), V = crearVistas(st, hoy), VG = crearVistasGrupos(st, hoy, V), VP = crearVistasPlan(st, hoy, V);
   const limpio = (n, h) => { assert.ok(!h.includes("<img"), n); };
   limpio("lista", VG.lista());
@@ -78,4 +78,19 @@ test("ningún nombre ajeno se dibuja como HTML", () => {
   limpio("resumen con el ícono", V.resumen());
   st.hoja = { tipo: "gasto", expr: "", centavos: 0, detalle: X, categoria: "c_x", medio: "", fecha: hoy, moneda: "ARS", modo: "nuevo" };
   limpio("hoja con el ícono", V.hoja());
+  st.hoja = null; st.dudaMonto = st.dudaCat = st.dudaSaldo = null;
+  // Platas, precios y el dólar de una app que llegan de otro dispositivo o de una copia armada a propósito.
+  st.cfg.dolar = { tipo: "cripto:" + X, fuente: "dolarapi", manual: 100000, hora: "10:00", conversion: X };
+  st.cfg.platas = { items: [{ id: X, tipo: "usdt", nombre: X, moneda: "USD", monto: 100, donde: X, color: 1, fecha: X }, { id: "p1", tipo: "acc", nombre: X, moneda: X, monto: 5, mercado: X, cosas: [{ t: X, n: 1 }, { t: "AAPL", n: 2 }, { t: "B", n: X }] },
+    { id: "p2", tipo: "cripto", nombre: X, moneda: "USD", monto: 5, donde: "belo", cosas: [{ t: "BTC", n: 1 }] }, { id: "p3", tipo: X, nombre: X, moneda: X, monto: 5, fecha: X }] };
+  st.cfg.precios = { "c|btc|belo": { v: 5, m: "ARS", de: X, f: X, t: 1, a: { v: 4, f: X } }, "a|us|AAPL": { v: X, m: X }, "c|usdt|": { v: 100000, m: "ARS", de: X, f: hoy, t: 1, a: { v: 1, f: X } } };
+  const { crearVistasPlatas } = await import("../src/ui/platas.js"), VPL = crearVistasPlatas(st, hoy, V);
+  limpio("mis platas", VPL.platas());
+  for (const id of ["total", "pesos", X, "p1", "p2", "p3"]) { st.cfg.vistaPlata = id; limpio("inicio con una plata", V.inicio()); }
+  st.cfg.dolar.tipo = X; st.cotizaciones = [{ id: "c", fecha: hoy, tipo: X, valor: 100000, fuente: X }]; st.cfg.precios = {};
+  for (const id of ["total", X, "p1"]) { st.cfg.vistaPlata = id; limpio("inicio con un dólar raro", V.inicio()); }
+  for (const x of st.cfg.platas.items) {
+    st.plataEd = { id: x.id, tipo: x.tipo, nombre: X, moneda: X, monto: X, error: X, errorMueve: X, donde: X, mercado: X, cosas: [{ t: X, n: X }, { t: X, n: X }], mueve: "1", pesos: X };
+    limpio("editar una plata", VPL.plataEd());
+  }
 });

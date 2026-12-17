@@ -4,6 +4,7 @@ import { cambiarMes, delMes, gastosPor } from "./mes.js";
 import { claveDe } from "./anotar.js";
 import { resumenCuotas } from "./cuotas.js";
 import { infoMeta } from "./plan.js";
+import { tipoBase } from "./dolar.js";
 
 export const DIAS_HORMIGA = 14;
 export const MIN_VECES = 4;
@@ -100,20 +101,22 @@ export function comprometido(movs, fijos, compras, hoy, dolar) {
 }
 
 // Si seguís guardando como venís, cuándo llegás a tu meta. Promedio de los últimos 3 meses cerrados.
-export function llegadaMeta(metas, movs, hoy) {
+// dolar: el de hoy, para una meta en dólares; sin él, esa meta se saltea.
+export function llegadaMeta(metas, movs, hoy, dolar = 0) {
   const cerrados = mesAMes(movs, hoy).filter((m) => !m.parcial && conDatos(m)).slice(-3);
   const ritmo = promedio(cerrados.map((m) => m.ingresos - m.gastos));
   if (ritmo <= 0 || !cerrados.length) return null;
-  const meta = metas.find((m) => m.moneda !== "USD" && !infoMeta(m, hoy).cumplida && !infoMeta(m, hoy).sinObjetivo);
+  const meta = metas.find((m) => (m.moneda !== "USD" || dolar) && !infoMeta(m, hoy).cumplida && !infoMeta(m, hoy).sinObjetivo);
   if (!meta) return null;
-  const falta = infoMeta(meta, hoy).falta;
+  const falta = enPesos(infoMeta(meta, hoy).falta, meta.moneda, dolar);
   return { nombre: meta.nombre, mes: cambiarMes(hoy.slice(0, 7), Math.ceil(falta / ritmo)) };
 }
 
 // Los gastos de cada mes cerrado en pesos y en dólares, con el dólar que había ese mes. Sin dólar guardado de ese mes, no entra.
 export function enDolares(movs, cotizaciones, tipo, hoy) {
   const filas = mesAMes(movs, hoy, 7).filter((m) => !m.parcial && m.gastos > 0).map((m) => {
-    const del = cotizaciones.filter((c) => c.tipo === tipo && c.fecha.startsWith(m.mes));
+    // El de una app (Belo) todavía sin historia en ese mes: el cripto general.
+    const deTipo = (t) => cotizaciones.filter((c) => c.tipo === t && c.fecha.startsWith(m.mes)), suyas = deTipo(tipo), del = suyas.length ? suyas : deTipo(tipoBase(tipo));
     const valor = promedio(del.map((c) => c.valor));
     return valor ? { mes: m.mes, pesos: m.gastos, usd: Math.round(m.gastos * 100 / valor) } : null;
   }).filter(Boolean);
@@ -146,7 +149,8 @@ export function resumenParaIA({ movs, fijos, compras, hoy, dolar, nombreCat, nom
   const comp = comprometido(movs, fijos, compras, hoy, dolar);
   if (comp) lineas.push("", `Por mes tengo ${$(comp.fijos)} de gastos fijos. Este mes pago ${$(comp.cuotas)} de cuotas.`);
   const debo = resumenCuotas(compras, [], hoy).total;
-  if (debo.pesos) lineas.push(`Me falta pagar ${$(debo.pesos)} en cuotas.`);
+  const deboPesos = debo.pesos + enPesos(debo.usd, "USD", dolar);
+  if (deboPesos) lineas.push(`Me falta pagar ${$(deboPesos)} en cuotas.`);
   lineas.push("", "Mirá estos datos y decime en qué me conviene recortar, qué te llama la atención y qué podría hacer para ahorrar más. Hablame simple.");
   return lineas.join("\n");
 }

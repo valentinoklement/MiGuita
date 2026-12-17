@@ -14,7 +14,7 @@ Se usa en https://miguita-app.pages.dev
 
 ## Privacidad
 - Los datos se guardan **solo en tu celu**. Este repositorio tiene el código de la app, nunca datos de nadie.
-- La app se conecta a internet para consultar el dólar (dolarapi.com y api.bluelytics.com.ar), sin mandar ningún dato personal.
+- La app se conecta a internet para consultar el dólar y los precios de cripto y acciones (dolarapi.com, api.bluelytics.com.ar, criptoya.com, api.binance.com y data912.com), sin mandar ningún dato personal.
 - Los grupos conectados pasan por un servidor propio en Cloudflare (su código está en la carpeta `servidor/`). Viajan y se guardan cifrados (AES-GCM) con una clave que sale del código del grupo: el servidor no puede leerlos. Quien tenga el código puede ver y anotar en el grupo. Un grupo sin uso por más de 13 meses se borra del servidor.
 - Los avisos con la app cerrada son opcionales. Si se activan, el servidor guarda solo a dónde mandar el aviso (la dirección que da el navegador), los horarios elegidos, la zona horaria y el último día que se anotó algo, para no avisar si ya anotaste. Nunca montos ni movimientos, y el texto del aviso va cifrado para ese celu. Al apagarlos se borra todo.
 - Los comentarios que se mandan desde la app se guardan sin cifrar en el mismo servidor: el texto, el nombre que se ponga y el tipo de celu.

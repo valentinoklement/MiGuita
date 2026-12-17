@@ -7,6 +7,7 @@ import { resumenCuotas, infoCompra, MAX_CUOTAS, SIN_TARJETA } from "../logic/cuo
 import { esc } from "./pantallas.js";
 import { saldoEfectivo, efectoDeSacar } from "../logic/saldo.js";
 import { crearVistasAnalisis } from "./analisis.js";
+import { dolarElegido, aPesos, dolarDicho } from "../logic/dolar.js";
 
 const PESTANAS = [["presupuesto", "Topes"], ["metas", "Metas"], ["deudas", "Deudas"], ["fijos", "Fijos"], ["cuotas", "Cuotas"], ["analisis", "Análisis"]];
 
@@ -17,6 +18,7 @@ export function crearVistasPlan(st, hoy, V) {
   const VA = crearVistasAnalisis(st, hoy, V);
   const dinero = (c, moneda) => plata(c, { moneda: moneda === "USD" ? "US$ " : "$" });
   const fecha = (f) => f.split("-").reverse().join("/");
+  const dolarHoy = () => dolarElegido(st.cfg.dolar, hoy, st.cotizaciones)?.valor || 0;
 
   function encabezado() {
     const r = resumenMes(V.movsGasto(), hoy);
@@ -50,7 +52,7 @@ export function crearVistasPlan(st, hoy, V) {
         const i = infoMeta(m, hoy);
         const extra = i.sinObjetivo ? "Para ir guardando, sin un número que alcanzar" : i.cumplida ? "¡Meta cumplida!" : i.vencida ? `<span class="neg">Se pasó la fecha del ${fecha(m.fecha)}</span>` : i.porMes ? `Para llegar al ${fecha(m.fecha)}: ${dinero(i.porMes, m.moneda)} por mes` : "Faltan " + dinero(i.falta, m.moneda);
         const boton = (act, v, t, etiqueta = "") => `<button class="pp" data-act="${act}" data-v="${esc(v)}"${etiqueta ? ` aria-label="${etiqueta} ${esc(m.nombre)}"` : ""}>${t}</button>`;
-        const acciones = boton("sumarAhorro", m.id, "Sumar") + (m.ahorrado > 0 ? boton("sacarAhorro", m.id, "Sacar") : "") +
+        const acciones = boton("sumarAhorro", m.id, "+ Sumar plata", "Sumar plata a").replace("<button ", '<button aria-pressed="true" ') + (m.ahorrado > 0 ? boton("sacarAhorro", m.id, "Sacar") : "") +
           (varias && n > 0 ? boton("metaOrden", m.id + "|-1", "↑", "Subir la prioridad de") : "") + (varias && n < orden.length - 1 ? boton("metaOrden", m.id + "|1", "↓", "Bajar la prioridad de") : "");
         return crd(`<button class="gl rowb" data-act="editarPlan" data-v="${esc(m.id)}">${masa(m, i)}` +
           `<span><b>${varias ? n + 1 + ". " : ""}${esc(m.nombre)}</b><small>${i.sinObjetivo ? dinero(m.ahorrado, m.moneda) + " guardados" : `${dinero(m.ahorrado, m.moneda)} de ${dinero(m.objetivo, m.moneda)} · ${Math.floor(i.parte * 100)}%`}</small><small>${extra}</small></span></button>` +
@@ -80,18 +82,24 @@ export function crearVistasPlan(st, hoy, V) {
   function fijos() {
     if (!st.fijos.length) return vacio("¿Pagás algo todos los meses?", "Cargá el alquiler, Netflix o tu sueldo una sola vez y se anotan solos el día que elijas.") + nuevo("fijo", "+ Nuevo fijo");
     const activos = st.fijos.filter((f) => f.activo);
-    const suma = (t) => activos.filter((f) => (f.tipo || "gasto") === t && f.moneda !== "USD").reduce((a, f) => a + f.monto, 0);
-    const gastos = suma("gasto"), ingresosFijos = suma("ingreso");
+    // Lo que está en dólares también suma, pasado a pesos con el dólar de hoy. Sin valor del dólar, se muestra aparte: nunca se pierde.
+    const d = dolarHoy(), suma = (t) => {
+      const fs = activos.filter((f) => (f.tipo || "gasto") === t), usd = fs.filter((f) => f.moneda === "USD").reduce((a, f) => a + f.monto, 0);
+      return { pesos: fs.filter((f) => f.moneda !== "USD").reduce((a, f) => a + f.monto, 0) + V.entero(aPesos(usd, d)), usd, hay: fs.length > 0 };
+    };
+    const gastos = suma("gasto"), entran = suma("ingreso"), falta = (s) => (s.usd && !d ? `<small style="display:block">+ ${dinero(s.usd, "USD")}</small>` : "");
     const ingresos = resumenMes(st.movs, hoy).ingresos;
     const lista = (t, titulo) => {
       const fs = [...st.fijos].filter((f) => (f.tipo || "gasto") === t).sort((a, b) => a.dia - b.dia);
       return fs.length ? crd(lbl(titulo) + fs.map((f, i) =>
         `<div class="srow${i ? "" : " f"}"><button class="rt rowb" data-act="editarPlan" data-v="${esc(f.id)}" style="text-align:left"><b>${esc(f.nombre)}</b>` +
         `<small>${f.activo ? "Día " + f.dia + " · " + (f.modo === "recordar" ? "te preguntamos" : "se anota solo") + ((f.hechos || []).includes(mes) ? " · listo este mes ✓" : "") : "Pausado"}</small></button>` +
-        `<span class="amt${t === "ingreso" ? " pos" : ""}">${dinero(f.monto, f.moneda)}</span>${interruptor("fijoActivo", f.activo, (f.activo ? "Pausar " : "Activar ") + f.nombre, f.id)}</div>`).join("")) : "";
+        `<span class="amt${t === "ingreso" ? " pos" : ""}">${dinero(f.monto, f.moneda)}${f.moneda === "USD" && d ? `<small>≈ ${plata(V.entero(aPesos(f.monto, d)))}</small>` : ""}</span>${interruptor("fijoActivo", f.activo, (f.activo ? "Pausar " : "Activar ") + f.nombre, f.id)}</div>`).join("")) : "";
     };
-    return crd(`<div class="stats"><div><div class="sub">Gastos fijos por mes</div><b>${plata(gastos)}</b></div>` +
-        (ingresosFijos ? `<div><div class="sub">Ingresos fijos</div><b class="pos">${plata(ingresosFijos)}</b></div>` : ingresos ? `<div><div class="sub">De tus ingresos del mes</div><b>${Math.round(gastos / ingresos * 100)}%</b></div>` : "") + `</div>`) +
+    return crd(`<div class="stats"><div><div class="sub">Gastos fijos por mes</div><b>${plata(gastos.pesos)}${falta(gastos)}</b></div>` +
+        (entran.hay ? `<div><div class="sub">Ingresos fijos</div><b class="pos">${plata(entran.pesos)}${falta(entran)}</b></div>` : ingresos ? `<div><div class="sub">De tus ingresos del mes</div><b>${Math.round(gastos.pesos / ingresos * 100)}%</b></div>` : "") + `</div>` +
+        (entran.pesos && gastos.pesos ? `<div class="sub">Se te va el ${Math.round(gastos.pesos / entran.pesos * 100)}% de lo que cobrás fijo.</div>` : "") +
+        (gastos.usd || entran.usd ? `<div class="sub">${d ? "Lo que está en dólares se cuenta con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " de hoy: " + formatear(d) + "." : "Falta el valor del dólar para sumar lo que está en dólares: cargalo en Ajustes › Dólar."}</div>` : "")) +
       lista("ingreso", "Ingresos fijos") + lista("gasto", "Gastos fijos") + nuevo("fijo", "+ Nuevo fijo");
   }
 
@@ -150,16 +158,22 @@ export function crearVistasPlan(st, hoy, V) {
     },
     meta() {
       const v = st.form.vals;
-      const obj = leerMonto(v.objetivo), ah = leerMonto(v.ahorrado || "0");
-      const i = obj ? infoMeta({ objetivo: obj, ahorrado: ah || 0, fecha: v.fecha }, hoy) : null;
-      return back("Mis cuentas") + hdr("Metas", st.form.id ? "Editar meta" : "Nueva meta") +
+      const usd = v.moneda === "USD", obj = leerMonto(v.objetivo, usd), ah = leerMonto(v.ahorrado || "0", usd);
+      const mas = st.form.id ? leerMonto(v.sumar || "0", usd) || 0 : 0;
+      const i = obj ? infoMeta({ objetivo: obj, ahorrado: (ah || 0) + mas, fecha: v.fecha }, hoy) : null;
+      // Lo que ya tiene no se vuelve a escribir: se le suma y la app hace la cuenta. Corregir el número queda a un toque.
+      const guardado = !st.form.id ? campo("ahorrado", "Ya ahorrado", { ph: "0", modo: "monto", max: 16 }) :
+        crd(`<div class="sub">Tenés guardado</div><b class="meta-hay">${dinero(ah || 0, v.moneda)}</b>` + campo("sumar", "¿Cuánto le sumás?", { ph: "por ejemplo 100", modo: "monto", max: 16 }) +
+          (mas ? `<div class="sub"><b>Queda en ${dinero((ah || 0) + mas, v.moneda)}</b></div>` : "") +
+          (v.corregir ? campo("ahorrado", "Corregir lo guardado", { ph: "0", modo: "monto", max: 16 }) : `<button class="link chico izq meta-corregir" data-act="formSwitch" data-v="corregir">¿El número está mal? Corregilo</button>`));
+      return back("Mis cuentas") + hdr("Metas", st.form.id ? "Editar meta" : "Nueva meta") + (st.form.id ? guardado : "") +
         campo("nombre", "¿Para qué ahorrás?", { ph: "por ejemplo: Ahorros, un viaje", max: 40 }) +
         lbl("Ícono") + `<div class="cats" role="group" aria-label="Ícono">` + Art.ICONOS_META.map((m) =>
           `<button class="cat pp" data-act="formSel" data-k="icono" data-v="${m.id}" aria-pressed="${v.icono === m.id}">${Art.metaIcon(m.id)}${m.nombre}</button>`).join("") + "</div>" +
         lbl("Moneda") + opcion("moneda", [["ARS", "Pesos"], ["USD", "Dólares"]], "Moneda") +
         campo("objetivo", "Objetivo (opcional)", { ph: "por ejemplo 1.200.000", modo: "monto", max: 16 }) +
         (obj ? "" : `<div class="hint">Sin objetivo es un lugar para ir guardando, como «Ahorros».</div>`) +
-        campo("ahorrado", "Ya ahorrado", { ph: "0", modo: "monto", max: 16 }) +
+        (st.form.id ? "" : guardado) +
         (obj ? campoFecha("fecha", "Fecha límite (opcional)") : "") +
         (i?.porMes ? crd(`<div class="sub">Para llegar a esa fecha necesitás ${dinero(i.porMes, v.moneda)} por mes.</div>`) : "") +
         pie(st.form.id ? "Guardar meta" : "Crear meta");
@@ -195,7 +209,7 @@ export function crearVistasPlan(st, hoy, V) {
     },
     compra() {
       const v = st.form.vals, id = st.form.id, antes = id && st.compras.find((c) => c.id === id);
-      const total = leerMonto(v.total), n = Number(v.cuotas);
+      const total = leerMonto(v.total, v.moneda === "USD"), n = Number(v.cuotas);
       const anotadas = antes ? infoCompra(antes).hechas - (antes.previas || 0) : 0;
       return back("Mis cuentas") + hdr("Cuotas", id ? "Editar compra" : "Nueva compra en cuotas") +
         campo("detalle", "¿Qué compraste?", { ph: "por ejemplo: heladera", max: 60 }) +
@@ -224,7 +238,7 @@ export function crearVistasPlan(st, hoy, V) {
     },
     ahorro() {
       const m = st.metas.find((x) => x.id === st.form.id);
-      const suma = leerMonto(st.form.vals.monto) || 0;
+      const suma = leerMonto(st.form.vals.monto, m.moneda === "USD") || 0;
       const i = infoMeta({ ...m, ahorrado: m.ahorrado + suma }, hoy);
       return back("Mis cuentas") + hdr(esc(m.nombre), "Sumar ahorro") +
         campo("monto", "¿Cuánto sumás?", { modo: "monto", max: 16 }) +
@@ -234,7 +248,7 @@ export function crearVistasPlan(st, hoy, V) {
     // Sacar de una meta: la plata puede volver a lo que te queda o ya haberse gastado.
     retiro() {
       const m = st.metas.find((x) => x.id === st.form.id), v = st.form.vals;
-      const saca = Math.min(leerMonto(v.monto) || 0, m.ahorrado);
+      const saca = Math.min(leerMonto(v.monto, m.moneda === "USD") || 0, m.ahorrado);
       const i = infoMeta({ ...m, ahorrado: m.ahorrado - saca }, hoy);
       // Lo que dice acá es lo que pasa: sale de la misma cuenta que usa la app al guardar (efectoDeSacar).
       const saldo = saldoEfectivo(st.cfg.saldo, st.movs), que = efectoDeSacar(saldo, m, !!v.gasto), hayNumero = !!saldo;

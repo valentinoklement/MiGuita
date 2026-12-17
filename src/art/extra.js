@@ -1,7 +1,7 @@
 // Dibujos que no están en la muestra de diseño: categorías nuevas y las monedas de «Mis platas».
 // Mismo trazo que src/art/art.js (que se genera solo y no se edita): relleno plano y línea temblorosa. Este archivo sí se edita a mano.
 import { Art } from "./art.js";
-import { limpiarDibujo, caminoDe, COLORES_DIBUJO, ANCHO, ALTO, ANCHO_COLOR, ANCHO_LINEA } from "../logic/iconos.js";
+import { limpiarDibujo, capasDe, COLORES_DIBUJO, ANCHO, ALTO } from "../logic/iconos.js";
 
 const L = (inner) => '<g class="ln" filter="url(#wob)" fill="none" stroke="#F8E9D2" stroke-linecap="round" stroke-linejoin="round">' + inner + "</g>";
 const F = (inner) => '<g class="fl">' + inner + "</g>";
@@ -100,10 +100,10 @@ Art.iconoDeLista = (id) => POR_ID.get(id)?.svg || null;
 // Un dibujo de la persona, con el mismo trazo que los demás: relleno de color corrido y línea temblorosa encima.
 // Recibe un dibujo ya limpio (limpiarDibujo): todo lo que va adentro sale de números.
 Art.dibujoPropio = (d, clase = "") => {
-  const camino = d.t.map(caminoDe).join("");
+  const capas = capasDe(d);
   return `<svg viewBox="0 0 ${ANCHO} ${ALTO}"${clase ? ` class="${clase}"` : ""} aria-hidden="true">` +
-    F(`<path d="${camino}" stroke="${COLORES_DIBUJO[d.c]}" stroke-width="${ANCHO_COLOR}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`) +
-    L(`<path d="${camino}" stroke-width="${ANCHO_LINEA}"/>`) + "</svg>";
+    F(capas.map((x) => `<path d="${x.d}" stroke="${COLORES_DIBUJO[d.c]}" stroke-width="${x.color}" fill="none" stroke-linecap="round" stroke-linejoin="round"${x.corre[0] ? ` transform="translate(${x.corre.join(" ")})"` : ""}/>`).join("")) +
+    L(capas.map((x) => `<path d="${x.d}" stroke-width="${x.linea}"/>`).join("")) + "</svg>";
 };
 
 // Qué ícono lleva una categoría: su dibujo, el que eligió de la lista o el suyo de siempre (las nuevas, el de Otros).
@@ -118,6 +118,9 @@ Art.iconoDeCategoria = (c) => {
   const d = c && limpiarDibujo(c.dibujo);
   return d ? Art.dibujoPropio(d) : POR_ID.get(Art.claveDeIcono(c)).svg;
 };
+
+// Qué pan de los premios le toca a una racha: el último que ganó. Se arranca con el primero, el miñón.
+Art.premioDe = (dias) => Math.max(0, Art.PREMIOS.filter((p) => p.dias <= dias).length - 1);
 
 // El color de cada plata, igual que su puntito en Inicio (estilos: .pd-0 a .pd-5).
 export const COLORES_PLATA = ["#3FA66B", "#20A8A0", "#3A7BD5", "#8E6BD8", "#E5603A", "#D63F8C"];

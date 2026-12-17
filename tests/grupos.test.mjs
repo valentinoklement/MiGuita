@@ -192,7 +192,21 @@ test("el grupo en mi plata: lo que puse, lo que pasé y lo que me pasaron", () =
   assert.deepEqual(r.poner.map((x) => [x.id, x.tipo, x.categoria]), [["gp_g7_p1", "ingreso", "otros_in"]]);
   const todos = movs.map((x) => x.id);
   assert.deepEqual(G.movimientosDeGrupo({ ...g, loc: false }, movs).quitar, todos, "apagado: se quita todo");
-  assert.deepEqual(G.movimientosDeGrupo({ ...g, moneda: "USD" }, movs).quitar, todos, "grupos en dólares no tocan los pesos");
+  assert.deepEqual(G.movimientosDeGrupo({ ...g, moneda: "USD" }, movs).quitar, todos, "en dólares y sin cotización no se puede anotar en pesos");
+  // Un grupo en dólares se anota en pesos con el dólar de ese día, como cualquier gasto en dólares (antes no se anotaba nada).
+  const cot = (valor) => (fecha) => ({ valor, fecha, fuente: "x", tipo: "blue", estimado: false }), enUsd = { ...g, moneda: "USD", loc: "usd" };
+  assert.deepEqual(G.movimientosDeGrupo({ ...g, moneda: "USD" }, [], "", cot(150000)).poner, [], "uno de antes (loc: true) no empieza a mover la plata solo: hay que prenderlo");
+  const u = G.movimientosDeGrupo(enUsd, [], "", cot(150000)).poner, compra = u.find((x) => x.id === "gx_g7_2");
+  assert.deepEqual([compra.monto, compra.usd.monto, compra.usd.valor], [300 * 150000, 30000, 150000], "300 dólares a $1.500 son $450.000");
+  assert.equal(u.length, r.poner.length + movs.length - 1, "las mismas compras y pagos que en pesos");
+  assert.deepEqual(G.movimientosDeGrupo(enUsd, u, "", cot(200000)).poner, [], "si el dólar cambia, lo ya anotado queda con el suyo");
+  assert.deepEqual(G.movimientosDeGrupo(enUsd, u).quitar, [], "y sin internet no se borra");
+  // Las cuentas en dólares van con centavos; en pesos, al peso entero.
+  const cena = { id: "c", moneda: "USD", miembros: [{ id: "a", nombre: "A" }, { id: "b", nombre: "B" }, { id: "d", nombre: "D" }], gastos: [{ id: "1", t: "Café", m: 2.4, p: "a", a: ["a", "b", "d"], sp: "eq" }], pagos: [] };
+  assert.deepEqual(G.cuentas(cena, "").map((t) => t.m), [80, 80]);
+  assert.deepEqual(G.cuentas({ ...cena, moneda: "ARS" }, "").map((t) => t.m), [100, 100]);
+  const mas = structuredClone(enUsd); mas.gastos[1].m = 400;
+  assert.deepEqual(G.movimientosDeGrupo(mas, u, "", cot(200000)).poner.map((x) => [x.monto, x.usd.valor]), [[400 * 200000, 200000]], "si cambia el monto, se pasa con el dólar de ahora");
   assert.deepEqual(G.movimientosDeGrupo({ ...g, yo: undefined }, movs).quitar, todos, "sin saber quién soy, nada");
   assert.deepEqual(G.movimientosDeGrupo(g, [{ id: "gx_g70_1" }, { id: "gp_g70_1" }, { id: "otro" }]).quitar, [], "no toca movimientos de otro grupo");
   // Lo que había de la versión anterior («mi parte» de una compra que pagó otro) sale: ya no es plata que se movió.

@@ -1,4 +1,6 @@
 // Hablar en vez de escribir: la pantalla de grabar y la lista para revisar varios gastos antes de anotarlos.
+import { dolarElegido, aPesos, dolarDicho } from "../logic/dolar.js";
+import { fechaLocal } from "../logic/mes.js";
 import { Art } from "../art/art.js";
 import { formatear } from "../logic/dinero.js";
 import { esc } from "./pantallas.js";
@@ -47,13 +49,16 @@ export function crearVistasVoz(st, V) {
     const fila = (x, i) => r.editando?.i === i ? editor(x, i) :
       `<button class="row rowb${i ? "" : " f"}" data-act="varioEditar" data-v="${i}"><span>${esc(x.detalle || V.nombreCat(x.categoria))}<small>${esc(V.nombreCat(x.categoria))}${x.revisar ? " · ¿está bien el monto?" : ""}</small></span>` +
       `<span class="${x.tipo === "gasto" ? "neg" : "pos"}">${x.tipo === "gasto" ? "-" : "+"}${plataDe(x)}</span></button>`;
-    const suma = (t) => r.items.filter((x) => x.moneda !== "USD" && x.tipo === t).reduce((a, x) => a + x.monto, 0);
-    const salio = suma("gasto"), entro = suma("ingreso");
+    // Lo que está en dólares entra en la suma con el dólar de hoy (con ese se anota); sin valor del dólar, se dice aparte.
+    const d = dolarElegido(st.cfg.dolar, fechaLocal(), st.cotizaciones)?.valor || 0;
+    const suma = (t) => r.items.filter((x) => x.tipo === t).reduce((a, x) => a + (x.moneda === "USD" ? aPesos(x.monto, d) : x.monto), 0);
+    const salio = suma("gasto"), entro = suma("ingreso"), hayUsd = r.items.some((x) => x.moneda === "USD");
     return `<div class="top"><div><h1 class="titulo-g">Entendí esto</h1><small>Si algo está mal, tocalo y lo cambiás.</small></div></div>` +
       (r.voz && r.texto ? `<div class="sub">Escuché: <i>«${esc(r.texto)}»</i></div>` : "") +
       crd(r.items.map(fila).join("")) +
       (entro ? `<div class="row f total-v"><span>Entró</span><span class="pos-v">+${formatear(entro, { moneda: "$" })}</span></div>` : "") +
       (salio ? `<div class="row f total-v"><span>Salió</span><span>-${formatear(salio, { moneda: "$" })}</span></div>` : "") +
+      (hayUsd ? `<div class="sub">${d ? "Lo que está en dólares se suma con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + ": " + formatear(d) + "." : "Falta sumar lo que está en dólares: todavía no tengo su valor."}</div>` : "") +
       (r.error ? `<div class="msg" role="alert">${esc(r.error)}</div>` : "") +
       `<div class="relleno"></div>` + grande("variosAnotar", r.items.length === 1 ? "Anotarlo" : `Anotar los ${r.items.length}`) +
       chico("variosCancelar", r.voz ? "Hablar de nuevo" : "Cancelar");

@@ -1,7 +1,8 @@
 // Pantallas de Ajustes: avisos, seguridad (PIN, huella, bloqueo), dólar, copias de seguridad y mis dispositivos.
 import { Art } from "../art/art.js";
 import { formatear } from "../logic/dinero.js";
-import { TIPOS, FUENTES, nombreTipo, valorPara } from "../logic/dolar.js";
+import { TIPOS, FUENTES, dolarDicho, nombreFuente, tipoBase, appDe, dolarElegido } from "../logic/dolar.js";
+import { APPS, nombreApp } from "../logic/precios.js";
 import { esc } from "./pantallas.js";
 import { tecladoPin, puntos } from "./bloqueo.js";
 import { leerCodigoVinculo } from "../logic/vinculo.js";
@@ -79,19 +80,22 @@ export function crearVistasAjustes(st, hoy, V) {
   /* ---------- dólar ---------- */
   function dolar() {
     const d = st.cfg.dolar;
-    const v = valorPara(hoy, d.tipo, st.cotizaciones, d.manual);
-    const origen = v ? (v.fuente === "manual" ? "cargado a mano" : (FUENTES.find((x) => x[0] === v.fuente) || [, v.fuente])[1] + (v.fecha === hoy ? " · hoy" : " · del " + v.fecha.split("-").reverse().join("/"))) : "";
+    const v = dolarElegido(d, hoy, st.cotizaciones);
+    const app = appDe(d.tipo), deHoy = app && d.fuente !== "manual" && st.cotizaciones.find((c) => c.id === hoy + "|" + d.tipo);
+    const origen = v ? (v.fuente === "manual" ? "cargado a mano" : nombreFuente(v.fuente) + (v.fecha === hoy ? " · hoy" : " · del " + v.fecha.split("-").reverse().join("/"))) : "";
     return back("Ajustes") + hdr("Ajustes", "Dólar", "", "dolar") +
-      crd(`<div class="sub">Dólar ${esc(nombreTipo(d.tipo).toLowerCase())}</div><div class="big std">${v ? formatear(v.valor) : "Sin valor"}</div><div class="sub">${v ? esc(origen) + (v.estimado ? " (estimado)" : "") : "Cargalo a mano o actualizá."}</div>` +
+      crd(`<div class="sub">${esc(dolarDicho(d.tipo).replace(/^d/, "D"))}</div><div class="big std">${v ? formatear(v.valor) : "Sin valor"}</div>${deHoy?.compra ? `<div class="row f"><span>Si comprás, te lo cobra</span><span>${formatear(deHoy.valor)}</span></div><div class="row"><span>Si vendés, te da</span><span>${formatear(deHoy.compra)}</span></div>` : ""}<div class="sub">${v ? esc(origen) + (v.estimado ? " (estimado)" : "") : "Cargalo a mano o actualizá."}</div>` +
         (d.tipo !== "fijo" && d.fuente !== "manual" ? `<div class="chips"><button class="pp" data-act="actualizarDolar">${st.dolarCargando ? "Buscando…" : "Actualizar ahora"}</button></div>` : "")) +
       (st.dolarPendiente ? crd(`<div class="msg">El dólar saltó de ${formatear(st.dolarPendiente.anterior)} a ${formatear(st.dolarPendiente.valor)}.</div><div class="sub">Es más de 30% de diferencia. ¿Lo usamos?</div>` +
         `<div class="chips"><button class="pp" data-act="confirmarDolar" aria-pressed="true">Sí, usarlo</button><button class="pp" data-act="descartarDolar">No</button></div>`) : "") +
       (st.dolarError ? `<div class="msg" role="alert">${esc(st.dolarError)}</div>` : "") +
-      lbl("Tipo") + chips("dolarTipo", TIPOS, d.tipo, "Tipo de dólar") +
-      lbl("De dónde sale el precio") + chips("dolarFuente", FUENTES, d.fuente, "Fuente") +
+      lbl("Tipo") + chips("dolarTipo", TIPOS, tipoBase(d.tipo), "Tipo de dólar") +
+      (tipoBase(d.tipo) !== "cripto" ? "" : lbl("¿El de qué app?") + `<select class="sel" data-act="dolarApp" aria-label="¿El de qué app?"><option value="">El general, sin elegir app</option>` +
+        APPS.map(([id, n]) => `<option value="${id}"${id === app ? " selected" : ""}>${esc(n)}</option>`).join("") + `</select><div class="hint">${app ? `El precio de ${esc(nombreApp(app))} queda fijo en Inicio y se actualiza cada vez que abrís la app. Lo junta CriptoYa, una página que muestra a cuánto está en cada app.` : "Si usás Belo, Binance u otra, elegila: la app usa su precio y te lo deja a la vista en Inicio."}</div>`) +
+      lbl("De dónde sale el precio") + chips("dolarFuente", app ? [["dolarapi", nombreApp(app)], ["manual", "Lo cargo yo"]] : FUENTES, app && d.fuente !== "manual" ? "dolarapi" : d.fuente, "Fuente") +
       lbl(d.tipo === "fijo" || d.fuente === "manual" ? "Valor en pesos" : "Valor a mano (por si fallan las fuentes)") +
       `<div class="quick"><div class="pp"><input class="field" data-act="dolarManual" value="${d.manual ? esc(formatear(d.manual, { moneda: "" })) : ""}" placeholder="por ejemplo 1.250" inputmode="decimal" aria-label="Valor del dólar a mano" maxlength="12"></div></div>` +
-      (d.tipo !== "fijo" && d.fuente !== "manual" ? crd(fila("Se actualiza solo", "Una vez por día, desde esta hora (o al abrir la app)", hora("dolarHora", d.hora, "Hora de actualización"), true)) : "") +
+      (d.tipo !== "fijo" && d.fuente !== "manual" && !app ? crd(fila("Se actualiza solo", "Una vez por día, desde esta hora (o al abrir la app)", hora("dolarHora", d.hora, "Hora de actualización"), true)) : "") +
       lbl("Gastos en dólares de otro día") + chips("dolarConv", [["diaGasto", "Con el dólar de ese día"], ["hoy", "Con el de hoy"]], d.conversion, "Conversión") +
       `<div class="hint">Se usa el precio de venta. Para anotar en dólares, elegí US$ al anotar un gasto.</div>`;
   }
@@ -203,7 +207,7 @@ export function crearVistasAjustes(st, hoy, V) {
       p("Si conectás tus dispositivos o un grupo", "Los datos pasan por nuestro servidor (Cloudflare) cifrados con una clave que sale de tu código. El servidor no los puede leer. Quien tenga el código sí puede verlos y cambiarlos. Lo que no se usa durante más de un año se borra solo.") +
       p("Si activás los avisos", "El servidor guarda a dónde mandar el aviso, tus horarios, tu zona horaria y el último día que anotaste algo. Nunca montos ni movimientos. Al apagarlos se borra todo.") +
       p("Si mandás un comentario", "Se guarda lo que escribís, tu nombre y el tipo de celu, sin cifrar, para poder leerlo. No pongas datos privados.") +
-      p("El precio del dólar", "La app lo pide a DolarApi o Bluelytics. Esos servicios no reciben ningún dato tuyo de gastos.") +
+      p("El precio del dólar, las cripto y las acciones", "La app los pide a DolarApi, Bluelytics, CriptoYa, Binance y data912. Solo pide precios: esas páginas no reciben cuánto tenés ni qué gastás. Para algunas monedas, se puede saber de cuál se pidió el precio. MiGuita nunca se conecta a tu cuenta de Belo, Binance o Nexo ni te pide su clave.") +
       crd(`<b style="font:800 16px 'Bricolage Grotesque',sans-serif">Tus datos en este dispositivo</b><div class="sub">${st.persistente ? (st.cfg.vinculo ? "Tus datos se comparten, cifrados, solo con tus dispositivos conectados. Los grupos conectados también viajan cifrados." : "Tus gastos se guardan solo en este celu. Solo los grupos que conectes viajan por internet, cifrados.") : "Este navegador no deja guardar: lo que anotes se pierde al cerrar."}</div>` +
         `<div class="sub">«Borrar todo» elimina lo de este dispositivo y apaga los avisos. Las copias que hayas guardado son tuyas: van cifradas con tu contraseña.</div>` +
         `<div class="btnrow">${V.hayEjemplo() ? `<button class="btn pp alt" data-act="quitarEjemplo">Quitar ejemplo</button>` : `<button class="btn pp alt" data-act="ponerEjemplo">Cargar ejemplo</button>`}<button class="btn pp alt del" data-act="borrarTodo">${st.confirmar === "todo" ? "Tocá de nuevo para borrar" : "Borrar todo"}</button></div>`);

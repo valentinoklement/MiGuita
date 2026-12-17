@@ -2,6 +2,7 @@
 //   categoría: { ..., icono?: <id de la lista>, dibujo?: { c, t } }
 //   dibujo.t: los trazos, cada uno [x, y, x, y, …] en el mismo espacio que los demás íconos (40 de ancho por 36 de alto, con un decimal).
 //   dibujo.c: el color del trazo (índice de COLORES_DIBUJO).
+//   dibujo.g?: el grosor de cada trazo, en el mismo orden (índice de GROSORES). Sin g, todos gruesos, como los de antes de poder elegirlo.
 // El dibujo viaja con las categorías a los otros dispositivos, a las copias y en el link de «Usar en otro dispositivo», y termina
 // dentro de la pantalla: por eso son solo números, se limpian cada vez que se leen (limpiarDibujo) y el camino se arma acá (caminoDe).
 // Nunca se guarda ni se pega texto para dibujar.
@@ -19,6 +20,10 @@ export const COLORES_DIBUJO = ["#E39A35", "#E5483A", "#F2D45C", "#79A874", "#4F8
 export const NOMBRES_COLOR = ["Naranja", "Rojo", "Amarillo", "Verde", "Azul", "Violeta", "Rosa"];
 // El grosor del trazo de color y de la línea, en el espacio del ícono (iguales en el lienzo y en el ícono chico).
 export const ANCHO_COLOR = 6, ANCHO_LINEA = 2.4;
+// Los tamaños que se pueden elegir (pedido del usuario, 2026-12-16): nombre, ancho del color y ancho de la línea.
+export const GROSORES = [["Muy fino", 1.8, 0.9], ["Fino", 3, 1.4], ["Medio", 4.4, 1.9], ["Grueso", ANCHO_COLOR, ANCHO_LINEA]];
+export const GROSOR_DE_ANTES = 3, GROSOR_INICIAL = 1;
+export const grosorValido = (g) => (Number.isInteger(g) && g >= 0 && g < GROSORES.length ? g : GROSOR_DE_ANTES);
 
 const redondear = (n) => Math.round(n * 10) / 10 + 0; // + 0: sin «-0»
 const entre = (n, max) => Math.min(max, Math.max(0, n));
@@ -27,9 +32,9 @@ const entre = (n, max) => Math.min(max, Math.max(0, n));
 export function limpiarDibujo(d) {
   if (!d || typeof d !== "object" || !Array.isArray(d.t)) return null;
   const c = Number.isInteger(d.c) && d.c >= 0 && d.c < COLORES_DIBUJO.length ? d.c : 0;
-  const t = [];
+  const t = [], g = [];
   let total = 0;
-  for (const tr of d.t.slice(0, MAX_TRAZOS)) {
+  for (const [n, tr] of d.t.slice(0, MAX_TRAZOS).entries()) {
     if (!Array.isArray(tr)) continue;
     const p = [];
     for (let i = 0; i + 1 < tr.length && p.length < MAX_POR_TRAZO * 2 && total < MAX_PUNTOS; i += 2) {
@@ -38,10 +43,20 @@ export function limpiarDibujo(d) {
       p.push(redondear(entre(x, ANCHO)), redondear(entre(y, ALTO)));
       total++;
     }
-    if (p.length) t.push(p);
+    if (p.length) { t.push(p); g.push(grosorValido(Array.isArray(d.g) ? d.g[n] : undefined)); }
   }
-  return t.length ? { c, t } : null;
+  return t.length ? { c, t, ...(g.some((x) => x !== GROSOR_DE_ANTES) && { g }) } : null;
 }
+// Los trazos de un dibujo ya limpio juntados por grosor: [{ color, linea, d }], con los dos anchos y el camino de todos los de ese grosor.
+export function capasDe(d) {
+  const por = new Map();
+  d.t.forEach((tr, i) => { const g = grosorValido(d.g?.[i]); por.set(g, (por.get(g) || "") + caminoDe(tr)); });
+  return [...por].map(([g, camino]) => ({ color: GROSORES[g][1], linea: GROSORES[g][2], d: camino, corre: corrimiento(GROSORES[g][1]) }));
+}
+// En todos los dibujos de la app el color va un poco corrido de la línea (.fl en styles.css: 1,8 y 1,6). Con un trazo fino ese corrimiento
+// separaría el color de su línea, así que se achica en la misma proporción. Devuelve cuánto hay que volver para atrás: [x, y].
+export const CORRIDO = [1.8, 1.6];
+export const corrimiento = (ancho) => CORRIDO.map((c) => redondear(c * (ancho / ANCHO_COLOR - 1) * 10) / 10);
 
 // El camino SVG de un trazo: rectas de punto a punto. Así lo que se ve es justo lo que se guardó (simplificar asegura que ningún
 // punto que sacó quede a más de TOLERANCIA de este camino) y no salta al soltar el dedo; con los puntos tan juntos, igual se ve
@@ -97,8 +112,10 @@ export function trazoListo(p) {
 // Cuántos puntos tiene un dibujo (para el tope).
 export const puntosDe = (t) => t.reduce((a, tr) => a + tr.length / 2, 0);
 // El dibujo con un trazo más, recortado para que entre en los topes. Si ya no entra nada, queda igual.
-export function conTrazo(d, trazo) {
+export function conTrazo(d, trazo, grosor = GROSOR_DE_ANTES) {
   const t = d?.t || [], libres = Math.min(MAX_PUNTOS - puntosDe(t), MAX_POR_TRAZO);
-  if (t.length >= MAX_TRAZOS || libres <= 0 || trazo.length < 2) return { c: d?.c || 0, t };
-  return limpiarDibujo({ c: d?.c || 0, t: [...t, trazo.slice(0, libres * 2)] });
+  if (t.length >= MAX_TRAZOS || libres <= 0 || trazo.length < 2) return { c: d?.c || 0, t, ...(d?.g && { g: d.g }) };
+  return limpiarDibujo({ c: d?.c || 0, t: [...t, trazo.slice(0, libres * 2)], g: [...t.map((_, i) => grosorValido(d?.g?.[i])), grosor] });
 }
+// Sin el último trazo.
+export const sinUltimo = (d) => ({ ...d, t: d.t.slice(0, -1), ...(d.g && { g: d.g.slice(0, d.t.length - 1) }) });

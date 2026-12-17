@@ -33,6 +33,7 @@ test("platas: abre en la última que dejaste y pasa a la siguiente", () => {
   const vs = ["pesos", "p_u", "p_t"];
   assert.equal(P.elegirVista(vs, "p_t"), "p_t");
   assert.equal(P.elegirVista(vs, "ya_no_esta"), "pesos");
+  assert.equal(P.elegirVista(["pesos", "total", "p_u"], undefined), "total", "la primera vez, todo junto: es el pan de Inicio");
   assert.equal(P.elegirVista(["p_u", "p_t"], undefined), "p_u");
   assert.equal(P.siguienteVista(vs, "pesos"), "p_u");
   assert.equal(P.siguienteVista(vs, "p_t"), "pesos", "después de la última vuelve a la primera");

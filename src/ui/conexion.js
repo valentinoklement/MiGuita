@@ -5,7 +5,7 @@ import { fusionar } from "../logic/grupos.js";
 import { escuchar, pedir } from "../logic/sincro.js";
 import { svgQR } from "./qr.js";
 
-export function crearConexion({ st, base, listasPlan, ponerConfig, quitarConfig, ponerDia, ponerItem, quitarItem, quitarMov, guardarGrupo, sincronizarGrupo, mostrarAviso, dibujar }) {
+export function crearConexion({ st, base, listasPlan, ponerConfig, quitarConfig, ponerDia, ponerItem, quitarItem, quitarMov, guardarGrupo, sincronizarGrupo, mostrarAviso, dibujar, alLlegar = () => {} }) {
   let llaveVinculo = null, vinculoTimer = 0, vinculoCola = Promise.resolve(), aplicandoRemoto = false, escuchaVinculo = null;
 
   function llaveV() {
@@ -51,6 +51,7 @@ export function crearConexion({ st, base, listasPlan, ponerConfig, quitarConfig,
     ponerConfig("vinculo", { codigo: vin.codigo, v: r.v, base: r.base, ultimo: new Date().toISOString() });
     if (otraVez) programarVinculo();
     if (cambio || vin.error) dibujar();
+    if (cambio) alLlegar(); // los precios no viajan: se buscan los de las platas que llegaron
   }
   function aplicarRemoto(k, x) {
     const i = k.indexOf("|"), lista = k.slice(0, i), id = k.slice(i + 1);

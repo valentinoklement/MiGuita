@@ -3,18 +3,18 @@
 import { Art } from "../art/art.js";
 import { amigo, BASES, DETALLES, MIGUITA, CAMISETAS, miguitaCon, personaje } from "../art/amigos.js";
 import { formatear, leerMonto } from "../logic/dinero.js";
-import { centavos, repartir, saldos, saldar, miParte, miCaja, nombreDeCuenta, textoWhatsApp, juntadasVivas, gastosDe, pagosDe, haySueltos, cuentas, detalleDe, miSituacion, pagadores, MAX_HISTORIAL } from "../logic/grupos.js";
+import { mueveMiPlata, centavos, repartir, saldos, saldar, miParte, miCaja, nombreDeCuenta, textoWhatsApp, juntadasVivas, gastosDe, pagosDe, haySueltos, cuentas, detalleDe, miSituacion, pagadores, MAX_HISTORIAL } from "../logic/grupos.js";
 import { sumarDias, fechaLocal } from "../logic/mes.js";
 import { esc } from "./pantallas.js";
 
 const REPARTOS = [["eq", "Parejo"], ["sh", "Partes"], ["pc", "Porcentaje"], ["ex", "Montos"]];
 
 // Pesos de reparto escritos en el formulario → como los guarda el grupo (partes, porcentaje o pesos).
-export function pesosDe(v) {
+export function pesosDe(v, usd = false) {
   return Object.fromEntries(v.a.map((i) => {
     const s = String(v.w[i] ?? "").trim();
     if (s === "") return [i, ""];
-    return [i, v.sp === "ex" ? (leerMonto(s) ?? 0) / 100 : Number(s.replace(",", ".")) || 0];
+    return [i, v.sp === "ex" ? (leerMonto(s, usd) ?? 0) / 100 : Number(s.replace(",", ".")) || 0];
   }));
 }
 
@@ -97,8 +97,8 @@ export function crearVistasGrupos(st, hoy, V) {
     h += crd(lbl("Integrantes") + vivos(g).map((m) =>
       `<button class="mrow rowb" data-act="editarPersona" data-v="${esc(m.id)}">${dibujo(g, m.id)}<span class="rt"><b>${esc(nombre(g, m.id))}</b><small>${m.alias ? nombreDeCuenta(m.alias) + ": " + esc(m.alias) : "sin alias ni CBU"}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join("") +
       `<div class="chips"><button class="pp" data-act="nuevaPersona">+ Sumar integrante</button></div>`);
-    if (g.yo && g.moneda === "ARS")
-      h += crd(`<div class="srow f"><span class="rt"><b>Que este grupo mueva mi plata</b><small>${g.loc ? "Se resta lo que pagás y se suma lo que te devuelven. Lo que pagó otro no te resta nada hasta que se lo pasás." : "Apagado: lo que pagues o te paguen acá no cambia lo que te queda."}</small></span>${interruptor("grupoLoc", !!g.loc, "Que este grupo mueva mi plata")}</div>` +
+    if (g.yo)
+      h += crd(`<div class="srow f"><span class="rt"><b>Que este grupo mueva mi plata</b><small>${mueveMiPlata(g) ? "Se resta lo que pagás y se suma lo que te devuelven. Lo que pagó otro no te resta nada hasta que se lo pasás." + (g.moneda === "USD" ? " Se anota en pesos, con el dólar de ese día." : "") : "Apagado: lo que pagues o te paguen acá no cambia lo que te queda."}</small></span>${interruptor("grupoLoc", mueveMiPlata(g), "Que este grupo mueva mi plata")}</div>` +
         (() => { const c = miCaja(g); return c.puse || c.pase || c.mePasaron ? `<div class="sub">Hasta ahora te tocó ${plataG(g, miParte(g))}. Pusiste ${plataG(g, c.puse + c.pase)}${c.mePasaron ? " y te devolvieron " + plataG(g, c.mePasaron) : ""}.</div>` : ""; })());
     return h + btn("abrirCompartir", g.sync ? "Invitar al grupo" : "Invitar y conectar", { alt: true }) +
       `<div class="chips"><button class="pp" data-act="verHistorial">Quién cambió qué</button></div>`;
@@ -230,10 +230,10 @@ export function crearVistasGrupos(st, hoy, V) {
     gasto() {
       if (f().vals.j !== undefined) return FORMS.compra();
       const g = grupo(), v = f().vals, ids = v.a;
-      const total = leerMonto(v.m);
+      const usd = g.moneda === "USD", total = leerMonto(v.m, usd);
       let reparto = "";
       if (total && ids.length) {
-        const r = repartir(total, v.sp, ids, pesosDe(v));
+        const r = repartir(total, v.sp, ids, pesosDe(v, usd));
         reparto = crd(lbl("Cada uno pone") + ids.map((i, k) => `<div class="row${k ? "" : " f"}"><span>${esc(nombre(g, i))}</span>` +
           (v.sp === "eq" ? "" : `<input class="field mini" data-act="gPeso" data-k="${esc(i)}" value="${esc(v.w[i] ?? "")}" inputmode="decimal" aria-label="${v.sp === "pc" ? "Porcentaje" : v.sp === "sh" ? "Partes" : "Monto"} de ${esc(nombre(g, i))}" placeholder="${v.sp === "pc" ? "%" : v.sp === "sh" ? "1" : "$"}" maxlength="12">`) +
           `<span>${plataG(g, r[i] || 0)}</span></div>`).join("") + `<div class="sub">${{ eq: "Los centavos se reparten exactos.", sh: "Por ejemplo, 2 partes paga el doble que 1.", pc: "Los porcentajes tienen que sumar 100.", ex: "Los montos tienen que sumar el total." }[v.sp]}</div>`);

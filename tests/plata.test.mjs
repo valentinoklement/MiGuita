@@ -9,8 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { cuenta, porQueNoCuenta, tuPlata, podesUsar, saldoEfectivo, saldoDesde, plataNueva, anotadoAntes, desglose, enElMes, deCuanto,
-  sumarAMeta, sacarDeMeta, gastoDeMetaAparte, efectoDeSacar, ahorrosAlDia, responderAhorro, ahorroSinPreguntar, apartado, hayQuePreguntar } from "../src/logic/saldo.js";
+import { cuenta, porQueNoCuenta, tuPlata, podesUsar, saldoEfectivo, saldoDesde, plataNueva, anotadoAntes, desglose, enElMes, deCuanto, sumarAMeta, sacarDeMeta, gastoDeMetaAparte, efectoDeSacar, ahorrosAlDia, responderAhorro, ahorroSinPreguntar, apartado, hayQuePreguntar, sumarPesos } from "../src/logic/saldo.js";
 import { correrFijos, movimientoDeFijo, movimientoDePago, categoriaDePago, mesPendiente, fijosPorConfirmar, fechaAlConfirmar, posponer, conMesCerrado, horaDeAuto } from "../src/logic/plan.js";
 import { correrCuotas, movimientoDeCuota } from "../src/logic/cuotas.js";
 import { movimientosDeGrupo } from "../src/logic/grupos.js";
@@ -432,6 +431,8 @@ function simular(semilla, pasos) {
       O.hechos.delete((lista === "gastos" ? "gx" : "gp") + x.id);
     },
     prenderOApagarElGrupo() { S.grupo = { ...S.grupo, loc: !S.grupo.loc }; alGrupo(); },
+    // Cambió USDT o dólares a pesos: entra plata que ya era suya.
+    pasarAPesos() { const x = z.entre(1, 40) * 100000, r = sumarPesos(S.saldo, S.movs, S.metas, x, hoy(), reloj); assert.equal(r.previos.length, 0); S.saldo = r.saldo; O.plata += x; },
     metaNueva() { const ya = z.entre(0, 20) * 100000, usd = z.r() < 0.25; ponerMetas([...S.metas, { id: "m" + ++n, nombre: "Meta", moneda: usd ? "USD" : "ARS", objetivo: 900000_00, ahorrado: ya, ts: reloj }]); if (!usd) O.total += ya; },
     contestarAhorros() { if (!S.saldo || !ahorroSinPreguntar(S.saldo, S.metas)) return; const aparte = z.r() < 0.5; S.saldo = responderAhorro(S.saldo, S.metas, aparte); if (aparte) O.aparte += Math.max(0, O.total - O.vistas); O.vistas = O.total; },
     sumarAMeta() {
@@ -489,6 +490,24 @@ test("mil personas usando la app al azar: «Te queda» siempre coincide con la c
   }
 });
 
+test("pasar a pesos: suma justo eso, no es un ingreso y lo que se anote después sigue contando", () => {
+  const gasto = mov("a", "gasto", 30000, HOY, hora(HOY, "12:00")), r = sumarPesos(saldo, [gasto], [], 50000_00, HOY, hora(HOY, "13:00"));
+  assert.equal(podesUsar(r.saldo, [gasto], []) - podesUsar(saldo, [gasto], []), 50000_00);
+  assert.deepEqual(r.previos, []);
+  assert.equal(desglose(r.saldo, [gasto], [], HOY.slice(0, 7)).entro, 0, "no figura en «Te entró»");
+  // Sin plata cargada: el número que salía de los ingresos más esos pesos. Las metas siguen aparte, y no hay nada que preguntar.
+  const cobro = mov("c", "ingreso", 100000, HOY, hora(HOY, "09:00")), metas = [{ id: "m", moneda: "ARS", objetivo: 0, ahorrado: 20000_00, ts: 1 }], movs = [cobro, gasto];
+  const antes = podesUsar(saldoEfectivo(null, movs), movs, metas), s = sumarPesos(null, movs, metas, 50000_00, HOY, hora(HOY, "13:00"));
+  const conPrevios = movs.map((m) => (s.previos.includes(m) ? { ...m, previo: true } : m));
+  assert.equal(podesUsar(s.saldo, conPrevios, metas), antes + 50000_00);
+  assert.equal(ahorroSinPreguntar(s.saldo, metas), 0);
+  const otro = mov("d", "gasto", 1000, HOY, hora(HOY, "14:00"));
+  assert.equal(podesUsar(s.saldo, [...conPrevios, otro], metas), antes + 49000_00, "lo de después resta");
+  assert.ok(!hayQuePreguntar(s.saldo, otro, HOY), "y no pregunta si ya estaba");
+  // Y sin nada anotado, arranca en esos pesos.
+  assert.equal(podesUsar(sumarPesos(null, [], [], 7000_00, HOY, hora(HOY, "13:00")).saldo, [], []), 7000_00);
+});
+
 /* ---------- la alarma: un camino nuevo tiene que pasar por acá ---------- */
 const leer = (ruta) => readFileSync(new URL(ruta, import.meta.url), "utf8");
 
@@ -507,7 +526,10 @@ test("la regla está en un solo lugar: nadie más decide si algo cuenta", () => 
 test("alarma: si aparece un camino nuevo que anota movimientos, hay que sumarlo a estas pruebas", () => {
   // Cada lugar de la app que guarda un movimiento. Si este número cambia, hay un camino nuevo (o uno menos):
   // antes de cambiarlo acá, agregá ese camino a simular() o a su prueba de arriba, para que «Te queda» siga cerrando.
-  const CAMINOS = 27;
+  // 2026-12-16: 27 → 31. «Deshacer» en un grupo devuelve los movimientos como estaban (copiaGrupo), y lo pagado en un grupo en dólares que
+  // esperaba el valor del dólar se anota cuando aparece (loQueEsperabaElDolar, con la misma cuenta de siempre: movimientosDeGrupo). «Pasar a pesos» (plataAPesos) marca como previo lo que ya quedó adentro del número, y su deshacer lo devuelve:
+  // no anota movimientos. La cuenta es sumarPesos (saldo.js): está en simular() (pasarAPesos) y en su prueba.
+  const CAMINOS = 31;
   const usos = (leer("../src/ui/app.js").match(/\bguardarMov\b/g) || []).length - 1; // sin contar donde se define
   assert.equal(usos, CAMINOS, "cambió la cantidad de lugares que guardan movimientos en app.js (había " + CAMINOS + ", hay " + usos + ")");
   // Y ninguna otra pantalla guarda movimientos por su cuenta: todo pasa por app.js.

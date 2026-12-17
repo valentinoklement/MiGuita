@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { formatear, evaluar, aCentavos } from "../src/logic/dinero.js";
+import { formatear, evaluar, enTeclado, aCentavos } from "../src/logic/dinero.js";
 import { leerTexto } from "../src/logic/anotar.js";
 import { GASTO, INGRESO, MEDIOS, categoriasIniciales, paraAdivinar } from "../src/logic/categorias.js";
 import { resumenMes, estadoMiguita, sumarDias, fechaLocal, referencia, gastosPor, gastosPorDia, porDiaAgrupado, cambiarMes } from "../src/logic/mes.js";
@@ -26,6 +26,10 @@ test("calculadora del teclado: solo suma y resta", () => {
   assert.equal(evaluar("1500+2300−200"), 360000);
   assert.equal(evaluar(""), 0);
   assert.equal(evaluar("alert(1)"), 100); // nunca ejecuta texto, solo toma números
+  assert.equal(evaluar("12,50+3"), 1550, "con centavos, para los dólares");
+  assert.equal(evaluar("0,5"), 50);
+  assert.equal(evaluar("12,"), 1200, "con la coma recién puesta");
+  for (const c of [100, 1250, 499, 5, 12345600]) assert.equal(evaluar(enTeclado(c)), c, "lo que se abre para editar es lo que había");
 });
 
 const CASOS = [

@@ -1,7 +1,7 @@
 // Dibujar un ícono con el dedo (pantalla dibujoCat). Mientras dura el trazo se dibuja directo sobre el SVG, sin redibujar la
 // pantalla (eso pisaría el trazo a medio hacer); al levantar el dedo se entrega el trazo y recién ahí se redibuja.
 // La posición se saca como proporción del lienzo en pantalla: así anda igual con la letra Grande o Muy grande (zoom).
-import { ANCHO, ALTO, ANCHO_COLOR, ANCHO_LINEA, COLORES_DIBUJO, sumarPunto, caminoDe } from "../logic/iconos.js";
+import { ANCHO, ALTO, GROSORES, CORRIDO, corrimiento, grosorValido, COLORES_DIBUJO, sumarPunto, caminoDe } from "../logic/iconos.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const camino = (atributos) => {
@@ -43,8 +43,11 @@ export function prepararLienzo(raiz, alTerminar) {
     e.preventDefault();
     try { lz.setPointerCapture(e.pointerId); } catch { /* sin captura, igual sigue el dedo dentro del lienzo */ }
     const color = COLORES_DIBUJO[Number(lz.dataset.c)] || COLORES_DIBUJO[0];
-    const fondo = camino({ class: "fl", stroke: color, "stroke-width": ANCHO_COLOR, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" });
-    const linea = camino({ class: "ln", "stroke-width": ANCHO_LINEA, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const [, anchoColor, anchoLinea] = GROSORES[grosorValido(Number(lz.dataset.g))];
+    const fondo = camino({ class: "fl", stroke: color, "stroke-width": anchoColor, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const linea = camino({ class: "ln", "stroke-width": anchoLinea, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const [x, y] = corrimiento(anchoColor);
+    fondo.style.transform = `translate(${CORRIDO[0] + x}px,${CORRIDO[1] + y}px)`; // igual que cuando queda guardado
     vivo = { id: e.pointerId, trazo: [], caminos: [fondo, linea], svg };
     poner(svg);
     sumarPunto(vivo.trazo, ...punto(e));

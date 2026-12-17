@@ -1,7 +1,7 @@
 // La pestaña Análisis de Mis cuentas: qué patrones tenés y qué podés hacer con eso.
 // Cada parte aparece recién cuando hay datos suficientes. Lo que falta se muestra abajo, con cuánto le queda.
 import { Art } from "../art/art.js";
-import { valorPara } from "../logic/dolar.js";
+import { dolarElegido } from "../logic/dolar.js";
 import { mesAMes, loQueCambio, gastosHormiga, categoriasFuertes, serieCategoria, comprometido, loQueViene, llegadaMeta, enDolares, progreso, hayMesAMes } from "../logic/analisis.js";
 import { esc } from "./pantallas.js";
 
@@ -10,7 +10,7 @@ export function crearVistasAnalisis(st, hoy, V) {
   const { plata, nombreCat, mesTexto } = V;
   const corto = (mes) => mesTexto(mes).slice(0, 3);
   const pct = (p) => Math.round(Math.abs(p) * 100) + "%";
-  const dolarHoy = () => valorPara(hoy, st.cfg.dolar.tipo, st.cotizaciones, st.cfg.dolar.manual)?.valor || 0;
+  const dolarHoy = () => dolarElegido(st.cfg.dolar, hoy, st.cotizaciones)?.valor || 0;
   const usd = (c) => "US$ " + Math.round(c / 100).toLocaleString("es-AR");
   const leyenda = (pares) => `<div class="leyenda">${pares.map(([clase, t]) => `<span><i class="${clase}"></i>${t}</span>`).join("")}</div>`;
 
@@ -92,7 +92,7 @@ export function crearVistasAnalisis(st, hoy, V) {
     let texto = "";
     if (pesados.length < v.length) texto = `${pesados.length > 2 ? "Los próximos meses vienen" : nombres + (pesados.length > 1 ? " son los más pesados" : " es el más pesado")}${pesados.length > 2 ? " pesados" : ""}.${baja ? ` Desde ${mesTexto(baja.mes).toLowerCase()} se empieza a aflojar.` : ""}`;
     else texto = "Por ahora, todos los meses te piden lo mismo.";
-    const meta = llegadaMeta(st.metas, V.movsGasto(), hoy);
+    const meta = llegadaMeta(st.metas, V.movsGasto(), hoy, dolarHoy());
     const fecha = meta && mesTexto(meta.mes).toLowerCase() + " de " + meta.mes.slice(0, 4);
     return crd(lbl("Lo que se viene") + leyenda([["c-fij", "Fijos"], ["c-cuo", "Cuotas"]]) + barras + detalle("viene", textos) + `<div class="sub">${texto}</div>` +
       (meta ? `<div class="sub"><b>Tu meta «${esc(meta.nombre)}»:</b> guardando como venís, llegás en ${fecha}.</div>` : ""));

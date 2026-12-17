@@ -288,7 +288,9 @@ export function haySueltos(g) {
 // Las transferencias que faltan para quedar a mano en una juntada, en pesos enteros (sin centavos):
 // $3.333,33 pasa a $3.333. Lo que queda por menos de un peso se da por saldado.
 export function cuentas(g, j) {
-  return saldar(saldos(g, j)).map((t) => ({ ...t, m: Math.round(t.m / 100) * 100 })).filter((t) => t.m >= 100);
+  // Al peso entero; en dólares, con centavos (50 centavos de dólar son cientos de pesos).
+  const minimo = g.moneda === "USD" ? 1 : 100;
+  return saldar(saldos(g, j)).map((t) => ({ ...t, m: Math.round(t.m / minimo) * minimo })).filter((t) => t.m >= minimo);
 }
 
 // Por qué a alguien le toca lo que le toca: cada compra donde entra, cuánto puso y cuánto le toca en total.
@@ -325,7 +327,13 @@ export function miParte(g) {
 // Lo que pagó otro no mueve mi plata hasta que se lo paso. Así «Te queda» coincide con lo que la persona tiene de verdad.
 // Solo en grupos en pesos y con "yo" elegido. Devuelve qué poner y qué quitar; respeta la categoría, el medio y el "previo"
 // que la persona cambió en el movimiento. Lo de un grupo de ejemplo también es de ejemplo (id con "ej_" adelante).
-export function movimientosDeGrupo(g, movs, hoy = "") {
+// ¿Este grupo mueve mi plata? En los de dólares loc tiene que ser "usd": hasta el 2026-12-16 nacían con loc: true pero no movían nada (y la
+// opción ni se veía), así que lo de antes pudo haberse anotado aparte. Con su propia marca, los viejos quedan apagados en todos los dispositivos.
+export const mueveMiPlata = (g) => (g.moneda === "USD" ? g.loc === "usd" : !!g.loc);
+export const locPrendido = (moneda) => (moneda === "USD" ? "usd" : true);
+// En un grupo en dólares, cada movimiento se anota en pesos con el dólar de su día (cotizar(fecha) → { valor, … }), como cualquier gasto en
+// dólares; el que ya estaba anotado conserva su cotización mientras no cambie el monto. Sin valor del dólar, ese no se puede anotar.
+export function movimientosDeGrupo(g, movs, hoy = "", cotizar = null) {
   const ej = g.id.startsWith("ej_") ? "ej_" : "";
   const prefijos = ["gx_" + g.id + "_", "gp_" + g.id + "_"].flatMap((x) => (ej ? [ej + x, x] : [x]));
   const actuales = new Map(movs.filter((x) => prefijos.some((p) => x.id.startsWith(p))).map((x) => [x.id, x]));
@@ -334,12 +342,19 @@ export function movimientosDeGrupo(g, movs, hoy = "") {
   const sumar = (id, tipo, monto, detalle, f, ts) => {
     const viejo = actuales.get(id), fecha = f || viejo?.fecha || hoy;
     if (!fecha || monto <= 0) return;
+    let usd;
+    if (g.moneda === "USD") {
+      const igual = viejo?.usd?.monto === monto && viejo.fecha === fecha, c = igual ? viejo.usd : cotizar?.(fecha) || viejo?.usd;
+      if (!c) return;
+      usd = { monto, valor: c.valor, fecha: c.fecha, tipo: c.tipo, fuente: c.fuente, estimado: c.estimado };
+      monto = igual ? viejo.monto : Math.round(monto * c.valor / 100);
+    }
     const mov = { id, tipo, monto, detalle: detalle.slice(0, 80), categoria: (viejo?.tipo === tipo && viejo.categoria) || (tipo === "ingreso" ? "otros_in" : "otros"), medio: viejo?.medio || "",
-      fecha, ts: viejo?.ts || num(ts) || Date.now(), mod: viejo?.mod || 0, grupo: g.id, ...(viejo?.previo && { previo: true }) };
+      fecha, ts: viejo?.ts || num(ts) || Date.now(), mod: viejo?.mod || 0, grupo: g.id, ...(viejo?.previo && { previo: true }), ...(usd && { usd }) };
     quedan.add(id);
     if (!viejo || viejo.tipo !== tipo || viejo.monto !== monto || viejo.detalle !== mov.detalle || viejo.fecha !== fecha) poner.push({ ...mov, mod: Date.now() });
   };
-  if (g.loc && g.yo && g.moneda === "ARS") {
+  if (mueveMiPlata(g) && g.yo) {
     for (const x of g.gastos || []) if (!x.x) sumar(ej + "gx_" + g.id + "_" + x.id, "gasto", pagadores(x)[g.yo] || 0, g.nombre + ": " + x.t, x.f, x.ts);
     for (const p of g.pagos || []) {
       if (p.x || p.de === p.a || (p.de !== g.yo && p.a !== g.yo)) continue;
