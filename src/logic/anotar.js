@@ -71,11 +71,14 @@ const FRASES_DEL_LEXICO = new Set(Object.values({ ...LEXICO_GASTO, ...LEXICO_ING
 const CANTIDADES = new Set("kg kilo kilos g gr grs gramos l lt lts litro litros ml cc cm mts metro metros m2 unidad unidades u hs hora horas dia dias semana semanas mes meses año años cuota cuotas persona personas porcion porciones noches noche latas lata botellas botella packs pack docena docenas".split(" "));
 const FILLER = /^(an[oó]tame|anot[aá]|p[oó]neme|pon[eé]|agr[eé]game|agreg[aá]|registr[aá]|cargame|carg[aá]|garp[eé]|tir[eé]|me cost[oó]|cost[oó]|se me fueron|se me fue|se fueron|se fue|s[uú]mame|s[uú]male|sumar|sum[aá]|r[eé]stame|r[eé]stale|restar|rest[aá]|s[aá]came|desc[oó]ntame|qu[ií]tame|ingr[eé]same|acr[eé]ditame|me gast[eé]|gast[eé]|pagu[eé]|compr[eé]|cobr[eé]|me sali[oó]|sali[oó]|fueron|puse)(\s+|$)(en\s+|de\s+|del\s+|por\s+)?((el|la|los|las)\s+)?/i;
 
-function numero(t, conMultiplicador) {
+function numero(t) {
   const s = t.replace(/[.,]+$/, "");
+  // «1500.50», «20.000.50», «1,500.50»: un punto con uno o dos números después es de centavos (los de miles llevan tres). Leerlo como punto
+  // de miles anotaba cien veces más. También «1.5 lucas».
+  if (/^(\d+|\d{1,3}([.,]\d{3})+)\.\d{1,2}$/.test(s)) { const i = s.lastIndexOf("."); return parseFloat(s.slice(0, i).replace(/[.,]/g, "") + s.slice(i)); }
+  if (/^\d{1,3}(,\d{3}){2,}$/.test(s)) return parseFloat(s.replace(/,/g, ""));  // "1,500,000", como se escribe en inglés
   if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) return parseFloat(s.replace(/\./g, "").replace(",", "."));
   if (/^\d+,\d{3}$/.test(s)) return parseFloat(s.replace(",", ""));       // "15,500": nadie escribe tres decimales
-  if (/^\d+\.\d{1,2}$/.test(s) && conMultiplicador) return parseFloat(s); // "1.5 lucas"
   return parseFloat(s.replace(/\./g, "").replace(",", "."));
 }
 
@@ -85,13 +88,13 @@ function buscarMontos(original) {
   const toks = [...s.matchAll(/u\$s|u\$d|us\$|usd[tc]?(?=\d)|\$|\d+\/\d+(\/\d+)?|\d[\d.,]*|[a-zñ]+\d*/g)].map((m) => ({ t: m[0], i: m.index, f: m.index + m[0].length }));
   const lista = [];
   let usado = -1; // hasta dónde llegó el monto anterior: en «50 usdt 75000», «usdt» es del 50 y no del 75000
-  // «200 lucas en dólares» o «compré usdt 50000» son pesos que se pasaron a dólares, no 200.000 dólares.
+  // «200 lucas en dólares», «compré usdt 50000» o «compré dólares 200000» son pesos que se pasaron a dólares, no 200.000 dólares.
   const conPunto = (c) => (/^(\d+|\d{1,3}(,\d{3})+)\.\d{1,2}$/.test(c.crudo || "") ? parseFloat(c.crudo.replace(/,/g, "")) * (c.veces || 1) : 0); // «4.99»: en dólares, el punto es de centavos
   const deMuchos = (c) => !c.crudo || (conPunto(c) || c.valor) >= 10000;
   const conMoneda = (c, i) => {
     let j = i, previo = c.ini - 1 > usado ? toks[c.ini - 1] : null;
     if (previo?.t === "$") { c.fuerte = true; c.desde = previo.i; }
-    else if (previo && DOLARES_ANTES.has(previo.t) && !(/^usd[tc]$/.test(previo.t) && deMuchos(c))) { c.usd = c.fuerte = true; c.desde = previo.i; }
+    else if (previo && DOLARES_ANTES.has(previo.t) && !((/^usd[tc]$/.test(previo.t) || (/^dolar(es)?$/.test(previo.t) && /^compr/.test(toks[c.ini - 2]?.t || ""))) && deMuchos(c))) { c.usd = c.fuerte = true; c.desde = previo.i; }
     const sig = toks[j + 1];
     if (sig && PESOS.has(sig.t)) { c.usd = false; c.fuerte = true; c.hasta = sig.f; j++; }
     else if (sig && DOLARES.has(sig.t)) { c.usd = c.fuerte = true; c.hasta = sig.f; j++; }
@@ -127,7 +130,7 @@ function buscarMontos(original) {
         continue;
       }
       if (/^x\d+$/.test(sigT?.t || "")) { const q = numero(k.t), u = Number(sigT.t.slice(1)); i = q && u ? conMoneda({ valor: q * u, veces: q, crudo: sigT.t.slice(1), fuerte: true, desde: k.i, hasta: sigT.f, ini: i }, i + 1) : i + 1; continue; }
-      let valor = numero(k.t, pegado), j = i;
+      let valor = numero(k.t), j = i;
       if (!valor) continue;
       let fuerte = false;
       if (pegado) {
@@ -140,7 +143,7 @@ function buscarMontos(original) {
         if (m === 1e3 && cola && /^\d{1,3}$/.test(cola.t) && !CANTIDADES.has(toks[j + 2]?.t) && !POR[toks[j + 2]?.t]) { valor += Number(cola.t); j++; }
         else if (m === 1e3 && cola && PALABRAS[cola.t] >= 100) { valor += PALABRAS[cola.t]; j++; }
       }
-      i = conMoneda({ valor, fuerte, crudo: pegado ? "" : k.t.replace(/[.,]+$/, ""), decimal: /[.,]\d{1,2}$/.test(k.t), desde: k.i, hasta: toks[j].f, ini: i }, j);
+      i = conMoneda({ valor, fuerte, crudo: pegado ? "" : k.t.replace(/[.,]+$/, ""), decimal: /,\d{1,2}$/.test(k.t), desde: k.i, hasta: toks[j].f, ini: i }, j);
       continue;
     }
     // Con palabras: "dos lucas", "media luca", "un palo y medio", "treinta y cinco mil", "quinientos pesos".
@@ -191,7 +194,7 @@ function elegirMonto(lista) {
     const v = grandes.map((c) => c.valor);
     return { c: grandes[0], quitar: grandes, opciones: [...new Set([...v, v.reduce((a, b) => a + b, 0)])] };
   }
-  // Solo números chicos: "nafta 20" ¿son 20 pesos o 20 lucas?
+  // Solo números chicos: "nafta 20" ¿son 20 pesos o 20 lucas? Con «1.5» también se pregunta; con coma («1,50») son centavos.
   const c = lista[lista.length - 1];
   if (c.decimal) return { c, quitar: [c] };
   return { c, quitar: [c], opciones: [c.valor, c.valor * 1000] };

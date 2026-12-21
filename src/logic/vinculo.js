@@ -13,8 +13,9 @@
 // borran (solo se ocultan), así que no se pierde ninguno de los dos lados, con su nombre, sus palabras y su ícono. Uno de fábrica sin
 // tocar que está en un solo lado falta a propósito en el otro (la migración no lo agregó porque la persona ya tenía uno igual): queda,
 // pero oculto, así no aparece repetido y lo ya anotado en él conserva su nombre.
+// Las platas también se juntan una por una: si cada dispositivo sumó la suya, quedan las dos.
 import { LISTAS, VERSION, migrar } from "./migraciones.js";
-import { fusionar } from "./grupos.js";
+import { fusionar, movimientosDeGrupo } from "./grupos.js";
 import { RESPALDO } from "./categorias.js";
 import { derivar, cerrarObjeto, abrirObjeto, pedir, nuevoCodigo } from "./sincro.js";
 
@@ -61,7 +62,9 @@ export function huella(x) {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(36) + "." + s.length.toString(36);
 }
-export const huellas = (m) => Object.fromEntries([...m].map(([k, v]) => [k, huella(v)]));
+// Las platas son un solo dato, pero llevan además una huella por cada una: así se sabe cuál cambió o se borró (ver juntarPlatas).
+const itemsDe = (p) => (Array.isArray(p?.items) ? p.items : []).filter((x) => x && typeof x === "object" && typeof x.id === "string");
+export const huellas = (m) => Object.fromEntries([...m].flatMap(([k, v]) => [[k, huella(v)], ...(k === "config|platas" ? itemsDe(v).map((x) => [k + "#" + x.id, huella(x)]) : [])]));
 const iguales = (a, b) => { const ka = Object.keys(a); return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]); };
 const reciente = (x) => Number(x?.mod || x?.ts || 0);
 
@@ -112,16 +115,67 @@ function juntarCategorias(l, r, orden) {
     ingreso: juntarPorId(l?.ingreso, r?.ingreso, { respaldo: RESPALDO.ingreso, fab: fab.ingreso, orden }) };
 }
 
+// Las platas de los dos lados, una por una y con la regla de siempre (b: huellas de la última vez). El orden y cuáles se ven quedan como en el lado
+// que gana: el de cambio más nuevo. De una que está en un solo lado y no estaba antes (o no se sabe), siempre se supone que es nueva y queda.
+function juntarPlatas(l, r, b, ganaL = reciente(l) >= reciente(r)) {
+  const [g, o] = ganaL ? [l, r] : [r, l], deG = new Map(itemsDe(g).map((x) => [x.id, x])), deO = new Map(itemsDe(o).map((x) => [x.id, x]));
+  const elegir = (id) => {
+    const x = deG.get(id), y = deO.get(id), antes = b["config|platas#" + id];
+    if (x && y) return huella(x) === antes ? y : x;
+    return antes !== undefined && huella(x || y) === antes ? null : x || y; // no cambió y falta del otro lado: allá se borró
+  };
+  return { ...g, items: [...new Set([...deG.keys(), ...deO.keys()])].map(elegir).filter(Boolean) };
+}
+// Una versión vieja guarda las platas sin lo que no conoce: qué monedas o acciones hay y cuántas (cosas), en qué app (donde) y de qué mercado.
+// La de ahora nunca guarda una cripto sin monedas ni un USDT sin «donde» (aunque sea vacío): si falta, lo borró una vieja, y se toma del otro lado.
+// Lo demás (nombre, monto) queda como lo cambió. Una plata que se borró no vuelve, y una que cambió de tipo es otra.
+function recuperarCosas(v, l, r) {
+  if (!Array.isArray(v?.items)) return v;
+  const lados = [l, r].map((p) => new Map(itemsDe(p).map((x) => [x.id, x])));
+  const falta = (x) => (x?.tipo === "cripto" || x?.tipo === "acc" ? !x.cosas?.length : (x?.tipo === "usdt" || x?.tipo === "usdc") && x.donde === undefined);
+  let cambio = false;
+  const items = v.items.map((x) => {
+    const de = falta(x) && lados.map((m) => m.get(x.id)).find((y) => y && y.tipo === x.tipo && !falta(y));
+    if (!de) return x;
+    cambio = true;
+    return { ...x, ...(de.cosas && { cosas: de.cosas }), ...(de.donde !== undefined && { donde: de.donde }), ...(de.mercado !== undefined && { mercado: de.mercado }) };
+  });
+  return cambio ? { ...v, items } : v;
+}
+// Una versión vieja no sabe que un grupo en dólares puede mover la plata, y borra esos movimientos cada vez que el grupo cambia. Vuelven los que el
+// grupo dice que siguen siendo de esta persona. Solo se mira cuando uno de los dos lados viene de una vieja: si no, los borró ella a mano.
+function recuperarDeGrupos(M, L, R) {
+  for (const g of [...M].filter(([k, x]) => k.startsWith("grupos|") && x.moneda === "USD").map(([, x]) => x)) {
+    const suyos = ["movs|gx_" + g.id + "_", "movs|gp_" + g.id + "_"];
+    const faltan = new Map([...R, ...L].filter(([k]) => !M.has(k) && suyos.some((p) => k.startsWith(p))));
+    if (!faltan.size) continue;
+    const { quitar } = movimientosDeGrupo(g, [...faltan.values()]);
+    for (const [k, m] of faltan) if (!quitar.includes(m.id)) M.set(k, m);
+  }
+}
+
+// Restaurar una copia estando conectado: lo que trae la copia vale en todos los dispositivos, aunque los otros tengan algo más nuevo, y lo que
+// tienen los otros y no está en la copia no se borra (ver «copia» en juntar). Antes se juntaba como siempre: lo restaurado parecía borrado o viejo
+// y desaparecía a los dos segundos. actual: la conexión de este dispositivo; deCopia: la que venía en la copia; conDatos: si acá ya había algo.
+// En un celu nuevo sigue la conexión de la copia. Si la persona se había desconectado, restaurar no la vuelve a conectar.
+export function vinculoAlRestaurar(actual, deCopia, conDatos) {
+  if (actual?.codigo) return { codigo: actual.codigo, v: 0, base: {}, copia: true };
+  return (!conDatos && deCopia) || undefined;
+}
+
 // Junta lo de acá (L) con lo del servidor (R), sabiendo cómo estaban la última vez (B: huellas).
-export function juntar(L, R, B) {
+// copia: lo de acá se acaba de restaurar de una copia (ver vinculoAlRestaurar). deVieja: uno de los dos lados viene de una versión vieja.
+export function juntar(L, R, B, { copia = false, deVieja = false } = {}) {
   const M = new Map();
   // Sin huellas de antes, este dispositivo recién se conecta: las categorías y los medios quedan en el orden del que ya se usaba.
   const orden = Object.keys(B).length ? "l" : "r";
+  const copiaManda = (k) => copia && !k.startsWith("grupos|") && !["config|aprendidas", "config|categorias", "config|medios"].includes(k); // esos se suman
   for (const k of new Set([...L.keys(), ...R.keys(), ...Object.keys(B)])) {
     const l = L.get(k), r = R.get(k), b = B[k];
     const hl = l === undefined ? undefined : huella(l), hr = r === undefined ? undefined : huella(r);
     let v;
     if (hl === hr) v = l;
+    else if (copiaManda(k)) v = l === undefined ? r : k === "config|platas" && r ? juntarPlatas(l, r, {}, true) : l;
     else if (hl === b) v = r;              // solo cambió el otro (o lo borró)
     else if (hr === b) v = l;              // solo cambié yo (o lo borré)
     else if (l === undefined) v = r;       // yo lo borré y el otro lo cambió: queda el cambio
@@ -130,18 +184,21 @@ export function juntar(L, R, B) {
     else if (k === "config|aprendidas") v = { ...r, ...l };  // lo que enseñó cada dispositivo se suma; lo olvidado queda como "" y no vuelve
     else if (k === "config|categorias") v = juntarCategorias(l, r, orden);
     else if (k === "config|medios") v = juntarPorId(l, r, { fab: fabrica().medios, orden, ocultar: "oculto" });
+    else if (k === "config|platas") v = juntarPlatas(l, r, B);
     else if (reciente(r) !== reciente(l)) v = reciente(r) > reciente(l) ? r : l;
     else if (k.startsWith("config|")) v = empate(l, r, deFabrica(k.slice(7), l), deFabrica(k.slice(7), r));
     else v = l;
+    if (k === "config|platas") v = recuperarCosas(v, l, r);
     if (v !== undefined) M.set(k, v);
   }
+  if (deVieja) recuperarDeGrupos(M, L, R);
   return M;
 }
 
 // Deja iguales este dispositivo y el servidor. local: mis datos (como base.leerEstado()); base: huellas de la última vez;
 // vAntes: la versión de la caja la última vez. Devuelve { M (mapa juntado), v, base (huellas nuevas) }. Si otro guardó justo en el
-// medio (409), vuelve a juntar.
-export async function sincronizarDatos(d, local, base, ir, vAntes = 0) {
+// medio (409), vuelve a juntar. copia y deVieja: ver juntar.
+export async function sincronizarDatos(d, local, base, ir, vAntes = 0, { copia = false, deVieja = false } = {}) {
   let L = aplanar(local), B = base || {};
   let r = await pedir(d, "GET", null, ir);
   // La versión de una caja solo sube: si es menor que la última vez, la caja venció y otro dispositivo la volvió a crear con lo
@@ -149,22 +206,24 @@ export async function sincronizarDatos(d, local, base, ir, vAntes = 0) {
   if (r.datos && vAntes && r.v < vAntes) B = {};
   for (let i = 0; i < 5; i++) {
     if (r.estado !== 200 && r.estado !== 404 && r.estado !== 409) throw new Error("servidor " + r.estado);
-    let R = new Map(), v = 0;
+    let R = new Map(), v = 0, cajaVieja = false;
     if (r.datos) {
       const obj = await abrirObjeto(r.datos, d.clave, MAX_DESCOMPRIMIDO);
       if (obj.schemaVersion > VERSION) throw new Error("version");
       R = aplanar(migrar(obj));
       v = r.v;
+      cajaVieja = obj.schemaVersion !== VERSION;
     }
     // Si en el servidor no hay nada (la caja venció después de 400 días sin cambios, o se borró), no es que «el otro borró todo»:
     // se junta como la primera vez y lo de acá vuelve a subir entero.
-    const M = juntar(L, R, r.datos ? B : {}), hM = huellas(M);
-    if (r.datos && iguales(hM, huellas(R))) return { M, v, base: hM };
+    const M = juntar(L, R, r.datos ? B : {}, { copia, deVieja: deVieja || cajaVieja }), hM = huellas(M);
+    // La caja que dejó una versión vieja se vuelve a guardar aunque diga lo mismo: con el número nuevo, un dispositivo sin actualizar ya no la pisa.
+    if (r.datos && !cajaVieja && iguales(hM, huellas(R))) return { M, v, base: hM };
     const s = await pedir(d, "PUT", { v, datos: await cerrarObjeto(armar(M), d.clave) }, ir);
     if (s.estado === 200) return { M, v: s.v, base: hM };
     if (s.estado !== 409) throw new Error("servidor " + s.estado);
     // Otro guardó en el medio: lo mío ya incluye lo que había antes; se junta de nuevo con lo nuevo.
-    L = M; B = huellas(R); r = s;
+    L = M; B = huellas(R); r = s; copia = false;
   }
   throw new Error("demasiados cambios a la vez");
 }

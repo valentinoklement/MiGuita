@@ -49,7 +49,6 @@ const CASOS = [
   ["expensas 85000", "gasto", 85000, "Expensas", "servicios"],
   ["algo raro 100", "gasto", 100, "Algo raro", "otros"],
   ["kiosco 2,50", "gasto", 2.5, "Kiosco", "comida"],
-  ["1.5", "gasto", 15, "", "otros"], // el punto es de miles: documentado
 ];
 
 test("anotar rápido por texto", () => {

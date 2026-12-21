@@ -125,8 +125,8 @@ export function crearVistasAjustes(st, hoy, V) {
         `<input type="file" class="sel" data-act="copiaArchivo" accept=".miguita,.json,application/json" aria-label="Elegir el archivo de la copia">` +
         `<input type="password" class="field fondo" data-act="copiaC1" aria-label="Contraseña de la copia" placeholder="Contraseña de la copia" autocomplete="current-password">` +
         (f.resumen ? `<div class="row f"><span>Movimientos</span><span>${f.resumen.movs}</span></div><div class="row"><span>Grupos</span><span>${f.resumen.grupos}</span></div><div class="row"><span>Hecha</span><span>${esc(fechaHora(f.creada))}</span></div>` +
-          `<div class="msg">Lo que hay ahora en este celu se reemplaza por la copia.</div>` : "")) +
-        (f.resumen ? `<button class="btn pp w del" data-act="aplicarCopia">${st.confirmar === "copia" ? "Tocá de nuevo para reemplazar todo" : "Reemplazar todo con esta copia"}</button>` :
+          `<div class="msg">${st.cfg.vinculo ? "Lo de la copia vuelve en todos tus dispositivos conectados. Lo que anotaste después de hacerla también queda." : "Lo que hay ahora en este celu se reemplaza por la copia."}</div>` : "")) +
+        (f.resumen ? `<button class="btn pp w del" data-act="aplicarCopia">${st.cfg.vinculo ? (st.confirmar === "copia" ? "Tocá de nuevo para restaurar" : "Restaurar esta copia") : st.confirmar === "copia" ? "Tocá de nuevo para reemplazar todo" : "Reemplazar todo con esta copia"}</button>` :
           btn("abrirCopia", f.trabajando ? "Abriendo…" : "Abrir la copia"));
     } else {
       h += btn("hacerCopia", "Hacer una copia ahora") + btn("restaurarCopia", "Restaurar una copia", true);

@@ -499,3 +499,10 @@ compré usdt 5000 pesos
 usdt 331.50 spotify
 gasté 150.25 en dólares
 usdc 120.50 hosting
+super 1500.50
+nafta 20000.50
+super 20.000.50
+super 1,500.50
+auto 1,500,000
+compré dólares 200000
+compre dolares 200

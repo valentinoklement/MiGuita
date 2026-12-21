@@ -240,3 +240,22 @@ test("cambiar dólares o USDT a pesos no es un gasto", () => {
   assert.deepEqual(leerCambioYResto("cambié 50 usdt a 75 mil, nafta 20 mil"), { cambio: { que: "usdt", monto: 5000, pesos: 7500000 }, resto: "nafta 20 mil" });
   assert.equal(leerCambioYResto("nafta 20 mil, birra 10 lucas y 8 mil de super"), null);
 });
+
+test("en pesos, un punto con uno o dos números después es de centavos: «1500.50» no son 150.050 (revisión del 21/12/2026)", () => {
+  const casos = { "super 1500.50": 1500.5, "nafta 20000.50": 20000.5, "super 1500.5": 1500.5, "$350.25 pan": 350.25, "super 20.000.50": 20000.5, "super 1,500.50": 1500.5, "auto 1,500,000": 1500000,
+    // Lo de siempre sigue igual.
+    "super 1.500": 1500, "super 20.000": 20000, "auto 1.500.000": 1500000, "super 1.500,50": 1500.5, "super 1500,5": 1500.5, "15,500 super": 15500, "1.5 lucas pan": 1500, "nafta 1.5k": 1500, "super 1500.": 1500 };
+  for (const [t, v] of Object.entries(casos)) assert.deepEqual([monto(t), leerVarios(t).length], [v, 1], t);
+  // Un número chico con punto puede ser «un punto cinco lucas»: se pregunta.
+  assert.deepEqual(leerTexto("nafta 1.5").opciones, [150, 150000]);
+  assert.deepEqual(leerTexto("nafta 12.50").opciones, [1250, 1250000]);
+  // En un campo, lo mismo, pero solo cuando no puede ser un número con puntos de miles a medio corregir.
+  assert.deepEqual(["1500.50", "20000.5", "350.00", "350.0000", "1.500", "1.500.50"].map((x) => leerMonto(x)), [150050, 2000050, 3500000, 350000000, 150000, 15005000]);
+});
+
+test("«compré dólares 200000» son pesos, no doscientos mil dólares", () => {
+  for (const t of ["compré dólares 200000", "compre dolares 200000", "compramos dólares 200.000"]) assert.deepEqual([leerTexto(t).monto, leerTexto(t).moneda], [20000000, undefined], t);
+  assert.deepEqual([leerTexto("compré dólares 200").monto, leerTexto("compré dólares 200").moneda], [20000, "USD"], "doscientos dólares");
+  assert.equal(leerTexto("usd 200000 casa").moneda, "USD");
+  assert.equal(leerTexto("compré 15000 dólares").moneda, "USD");
+});

@@ -15,7 +15,7 @@ import { correrCuotas, movsDeCompra, MAX_CUOTAS, primeraCuota } from "../logic/c
 import { abrirBase } from "../data/db.js";
 import { centavos, fusionar, novedades, decodificar, codificar, validarAlias, nombreDeCuenta, movimientosDeGrupo, mueveMiPlata, locPrendido, pagadores, conHistorial } from "../logic/grupos.js";
 import { nuevoCodigo, buscarCodigo, derivar, sincronizar, bajar, escuchar } from "../logic/sincro.js";
-import { CONFIG_COMPARTIDA, leerCodigoVinculo } from "../logic/vinculo.js";
+import { CONFIG_COMPARTIDA, leerCodigoVinculo, vinculoAlRestaurar } from "../logic/vinculo.js";
 import { porContar, contar } from "../logic/contador.js";
 import { parchar } from "./parche.js";
 import { prepararLienzo } from "./lienzo.js";
@@ -61,6 +61,10 @@ const raiz = document.getElementById("app");
 
 const base = await abrirBase();
 // Con PIN, antes que nada va la pantalla de bloqueo.
+// Al volver a esta ventana: si en otra de este mismo aparato se guardó algo, se abre de nuevo para no trabajar sobre datos viejos (ver db.js).
+const siHayOtraVentana = async () => { if (!document.hidden && await base.atrasada()) location.reload(); };
+document.addEventListener("visibilitychange", siHayOtraVentana);
+addEventListener("focus", siHayOtraVentana);
 if (base.bloqueada) await pantallaBloqueo(base, raiz);
 const st = {
   movs: base.datos.movs,
@@ -1129,6 +1133,15 @@ async function leerCopia() {
   f.trabajando = false;
 }
 
+// La copia trae la conexión con los otros dispositivos de cuando se hizo: la que vale es la de ahora (ver vinculoAlRestaurar).
+async function restaurarCopia(datos) {
+  const conDatos = !!st.cfg.saldo || [st.movs, st.grupos, ...PLAN.map((l) => st[l])].some((l) => l.some((x) => !x.id.startsWith("ej_")));
+  const { vinculo, ...config } = datos.config, sigue = vinculoAlRestaurar(st.cfg.vinculo, vinculo, conDatos);
+  cortarEscucha();
+  await base.reemplazarTodo({ ...datos, config: { ...config, ...(sigue && { vinculo: sigue }) } });
+  location.reload();
+}
+
 /* ---------- navegación (el botón "atrás" del celu también funciona) ---------- */
 // Las pantallas de una categoría guardan en el historial de cuál eran: así una vieja (de otra categoría) no se aplica a la de ahora.
 const DE_CATEGORIA = ["editarCat", "elegirIconoCat", "dibujoCat"];
@@ -1749,7 +1762,7 @@ raiz.addEventListener("click", (e) => {
     case "abrirCopia": leerCopia().then(dibujar); return;
     case "aplicarCopia":
       if (st.confirmar !== "copia") { st.confirmar = "copia"; break; }
-      base.reemplazarTodo(st.copiaFlujo.datos).then(() => location.reload());
+      restaurarCopia(st.copiaFlujo.datos);
       return;
     case "cancelarCopia": if (st.copiaFlujo?.url) URL.revokeObjectURL(st.copiaFlujo.url); st.copiaFlujo = null; break;
     /* primera vez */

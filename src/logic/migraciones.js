@@ -14,7 +14,7 @@ import { categoriasIniciales, mediosIniciales, NUEVAS_V10, TAMBIEN_SE_LLAMA, RES
 import { NOTIF_INICIAL } from "./avisos.js";
 import { LEXICO_GASTO, quitarAcentos } from "./lexico.js";
 
-export const VERSION = 10;
+export const VERSION = 11;
 
 // Nombre de cada lista guardada y su clave.
 export const LISTAS = { movs: "id", dias: "fecha", presupuestos: "id", metas: "id", deudas: "id", fijos: "id", grupos: "id", cotizaciones: "id", tarjetas: "id", compras: "id" };
@@ -106,6 +106,10 @@ const MIGRACIONES = [
     }
     return { ...d, config, metas: metas.map(({ orden, ...m }) => m) };
   },
+  // 10 → 11: no cambia nada de lo guardado. Desde e32-1 hay datos que la versión 10 no conoce (las cantidades de cripto y acciones, los grupos en
+  // dólares que mueven la plata) y un dispositivo sin actualizar los borraba para todos al tocarlos. Con otro número, ese dispositivo deja de
+  // guardar en el servidor y pide actualizar. deVieja: este recién se actualiza; la primera vez que se junta, recupera lo que haya borrado sin saber.
+  (d) => (d.config?.vinculo ? { ...d, config: { ...d.config, vinculo: { ...d.config.vinculo, deVieja: true } } } : d),
 ];
 
 export function migrar(datos) {

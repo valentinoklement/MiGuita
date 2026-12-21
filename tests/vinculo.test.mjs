@@ -140,9 +140,9 @@ test("«Borrar todo» y volver a conectar ese dispositivo no les vacía nada a l
   assert.equal(M.get("config|saldo").monto, 9);
   assert.deepEqual(M.get("config|aprendidas"), { nafta: "auto" });
   assert.equal(M.get("movs|a").monto, 1);
-  // Lo que pasaba antes: una lista vacía con la hora de ahora les ganaba a todos.
+  // Y aunque quedara una lista vacía con la hora de ahora, tampoco les gana: las platas se juntan una por una.
   const vacia = { items: [], orden: ["total", "pesos"], ocultas: [], mod: 999 };
-  assert.deepEqual(juntos({ "config|platas": vacia }, servidor, {}).get("config|platas").items, [], "por eso «Borrar todo» ya no deja una lista vacía");
+  assert.deepEqual(juntos({ "config|platas": vacia }, servidor, {}).get("config|platas").items, platas.items);
 });
 
 test("lo que la persona enseñó en cada dispositivo se suma, y lo olvidado no vuelve", () => {
@@ -306,4 +306,154 @@ test("un medio de fábrica que está en un solo lado queda oculto con la marca d
   const cripto = M.get("config|medios").find((m) => m.id === "cripto");
   assert.equal(cripto.oculto, true);
   assert.equal("oculta" in cripto, false);
+});
+
+/* ---------- lo que hace un dispositivo con una versión vieja (revisión del 21/12/2026) ---------- */
+// La versión 10 no conoce las cantidades de cripto y acciones ni los grupos en dólares que mueven la plata: al tocar eso, lo borraba para todos.
+const cripto = { id: "p1", tipo: "cripto", nombre: "Mi cripto", moneda: "USD", monto: 80000, color: 5, fecha: "2026-12-16", donde: "belo", cosas: [{ t: "BTC", n: 0.015 }] };
+const cedears = { id: "p2", tipo: "acc", nombre: "Cedears", moneda: "USD", monto: 4500, color: 3, fecha: "2026-12-16", mercado: "cedear", cosas: [{ t: "AAPL", n: 3 }] };
+const usdt = { id: "p3", tipo: "usdt", nombre: "USDT", moneda: "USD", monto: 10000, color: 1, fecha: "2026-12-16", donde: "belo" };
+const platasDe = (items, mod) => ({ items, orden: ["total", "pesos", ...items.map((x) => x.id)], ocultas: [], mod });
+// Así guarda una plata la versión 10 (e31-1): solo los campos que conoce.
+const comoLaVieja = ({ id, tipo, nombre, moneda, monto, color, fecha }, cambios) => ({ id, tipo, nombre, moneda, monto, color, fecha, ...cambios });
+// Un dispositivo viejo guarda en el servidor: la caja queda con su número de versión.
+async function guardaLaVieja(srv, cl, d) {
+  const { cerrarObjeto } = await import("../src/logic/sincro.js"), c = [...srv.cajas.values()][0];
+  c.v++; c.datos = await cerrarObjeto({ ...Vn.armar(Vn.aplanar(d)), schemaVersion: 10 }, cl.clave);
+}
+const loDelServidor = async (srv, cl) => (await import("../src/logic/sincro.js")).abrirObjeto([...srv.cajas.values()][0].datos, cl.clave);
+
+test("un dispositivo con la versión vieja que edita una cripto no le borra las monedas, ni la app, ni el mercado", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), nuevo = aparato([]);
+  nuevo.d.config.platas = platasDe([cripto, cedears, usdt], 100);
+  await sincro(nuevo, cl, srv.ir);
+  await guardaLaVieja(srv, cl, { ...nuevo.d, config: { ...nuevo.d.config, platas: platasDe([comoLaVieja(cripto, { nombre: "Mis monedas" }), comoLaVieja(cedears), comoLaVieja(usdt, { monto: 12000 })], 200) } });
+  await sincro(nuevo, cl, srv.ir);
+  const [c, a, u] = nuevo.d.config.platas.items;
+  assert.deepEqual([c.nombre, c.cosas, c.donde], ["Mis monedas", cripto.cosas, "belo"], "queda el nombre nuevo y las monedas");
+  assert.deepEqual([a.cosas, a.mercado], [cedears.cosas, "cedear"]);
+  assert.deepEqual([u.monto, u.donde], [12000, "belo"]);
+  // Lo recuperado vuelve a subir: los demás también lo ven bien.
+  assert.deepEqual((await loDelServidor(srv, cl)).config.platas.items[0].cosas, cripto.cosas);
+});
+
+test("lo mismo si el que se había quedado con la versión vieja se actualiza después de editarlas", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), nuevo = aparato([]);
+  nuevo.d.config.platas = platasDe([cripto], 100);
+  await sincro(nuevo, cl, srv.ir);
+  const tarde = { d: structuredClone(nuevo.d), base: nuevo.base };
+  tarde.d.config.platas = platasDe([comoLaVieja(cripto, { nombre: "Mis monedas" })], 300);
+  await sincro(tarde, cl, srv.ir); await sincro(nuevo, cl, srv.ir);
+  for (const x of [tarde, nuevo]) assert.deepEqual([x.d.config.platas.items[0].nombre, x.d.config.platas.items[0].cosas], ["Mis monedas", cripto.cosas]);
+});
+
+test("recuperar no inventa: una plata borrada no vuelve, y las cantidades que la persona cambia se respetan", () => {
+  const L = new Map([["config|platas", platasDe([cripto, usdt], 100)]]), B = Vn.huellas(L);
+  const borro = Vn.juntar(L, new Map([["config|platas", platasDe([usdt], 200)]]), B).get("config|platas");
+  assert.deepEqual(borro.items.map((x) => x.id), ["p3"]);
+  const cambio = { ...cripto, cosas: [{ t: "ETH", n: 1 }], donde: "" };
+  assert.deepEqual(Vn.juntar(L, new Map([["config|platas", platasDe([cambio, usdt], 200)]]), B).get("config|platas").items[0], cambio);
+});
+
+const grupoUSD = { id: "g1", nombre: "Viaje", moneda: "USD", ts: 1, yo: "a", loc: "usd", miembros: [{ id: "a", nombre: "Ana", ts: 1 }, { id: "b", nombre: "Beto", ts: 1 }],
+  gastos: [{ id: "x1", t: "Hotel", m: 50, p: "a", a: ["a", "b"], sp: "eq", w: {}, f: "2026-12-16", ts: 5 }], pagos: [] };
+const movDeGrupo = { ...mov("gx_g1_x1", 7500000), detalle: "Viaje: Hotel", fecha: "2026-12-16", grupo: "g1", usd: { monto: 5000, valor: 150000, fecha: "2026-12-16", tipo: "blue", fuente: "dolarapi", estimado: false } };
+
+test("un dispositivo con la versión vieja no borra lo que se pagó en un grupo en dólares", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), nuevo = aparato([movDeGrupo, mov("otro", 100)]);
+  nuevo.d.grupos = [grupoUSD];
+  await sincro(nuevo, cl, srv.ir);
+  await guardaLaVieja(srv, cl, { ...nuevo.d, movs: [mov("otro", 100)] });
+  await sincro(nuevo, cl, srv.ir);
+  assert.deepEqual(nuevo.d.movs.map((x) => x.id).sort(), ["gx_g1_x1", "otro"]);
+  // El viejo se actualiza: lo que le faltaba a él tampoco se borra en los demás.
+  const tarde = { d: { ...structuredClone(nuevo.d), movs: [mov("otro", 100)] }, base: nuevo.base };
+  const r = await Vn.sincronizarDatos(cl, tarde.d, tarde.base, srv.ir, 0, { deVieja: true });
+  assert.ok(r.M.has("movs|gx_g1_x1"));
+});
+
+test("lo de un grupo en dólares que ya no corresponde sí se borra, y lo que la persona borra a mano también", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), nuevo = aparato([movDeGrupo]);
+  nuevo.d.grupos = [grupoUSD];
+  await sincro(nuevo, cl, srv.ir);
+  // Un viejo borró el gasto del grupo: ahí el movimiento se tiene que ir.
+  await guardaLaVieja(srv, cl, { ...nuevo.d, movs: [], grupos: [{ ...grupoUSD, gastos: [{ ...grupoUSD.gastos[0], x: true, ts: 9 }] }] });
+  await sincro(nuevo, cl, srv.ir);
+  assert.deepEqual(nuevo.d.movs, []);
+  // Entre dos al día, borrar el movimiento a mano vale en los dos.
+  const s2 = servidorFalso(), a = aparato([movDeGrupo]); a.d.grupos = [grupoUSD];
+  await sincro(a, cl, s2.ir);
+  const b = { d: structuredClone(a.d), base: a.base };
+  a.d.movs = [];
+  await sincro(a, cl, s2.ir); await sincro(b, cl, s2.ir);
+  assert.deepEqual(b.d.movs, []);
+});
+
+test("al actualizarse, la caja queda con la versión nueva aunque no haya cambiado nada: los viejos piden actualizar en vez de borrar cosas", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), nuevo = aparato([mov("a", 1)]);
+  await sincro(nuevo, cl, srv.ir);
+  await guardaLaVieja(srv, cl, nuevo.d);
+  await sincro(nuevo, cl, srv.ir);
+  assert.equal((await loDelServidor(srv, cl)).schemaVersion, VERSION);
+  assert.ok(VERSION > 10, "la versión 10 no conoce las cantidades de cripto y acciones");
+  const v = [...srv.cajas.values()][0].v;
+  await sincro(nuevo, cl, srv.ir);
+  assert.equal([...srv.cajas.values()][0].v, v, "una sola vez");
+});
+
+/* ---------- restaurar una copia estando conectado ---------- */
+test("restaurar una copia con otros dispositivos conectados: lo de la copia vuelve en todos, y lo que no estaba en ella no se borra", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), celu = aparato([mov("pan", 1), mov("alquiler", 50000)]), compu = aparato([]);
+  celu.d.config.platas = platasDe([cripto], 100); celu.d.config.saldo = { monto: 500, ts: 1, fecha: "2026-11-01", mod: 100 };
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir);
+  const copia = structuredClone(celu.d);
+  // Después borra el alquiler y la cripto por error, corrige mal la plata, y anota un café.
+  celu.d.movs = [mov("pan", 1), mov("cafe", 3, 400)]; celu.d.config.platas = platasDe([usdt], 400); celu.d.config.saldo = { monto: 9, ts: 5, fecha: "2026-11-02", mod: 400 };
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir);
+  assert.equal(compu.d.movs.some((x) => x.id === "alquiler"), false);
+  const vinculo = Vn.vinculoAlRestaurar({ codigo: "K", v: 3, base: celu.base }, undefined, true);
+  assert.deepEqual(vinculo, { codigo: "K", v: 0, base: {}, copia: true });
+  const r = await Vn.sincronizarDatos(cl, copia, vinculo.base, srv.ir, vinculo.v, vinculo);
+  celu.d = { ...Vn.armar(r.M), config: { ...copia.config, ...Vn.armar(r.M).config } }; celu.base = r.base;
+  await sincro(compu, cl, srv.ir);
+  for (const x of [celu, compu]) {
+    assert.deepEqual(x.d.movs.map((m) => m.id).sort(), ["alquiler", "cafe", "pan"]);
+    assert.deepEqual(x.d.config.platas.items.map((p) => p.cosas), [cripto.cosas, undefined], "la de la copia vuelve y la cargada después queda");
+    assert.equal(x.d.config.saldo.monto, 500);
+  }
+});
+
+test("restaurar: en un celu nuevo sigue la conexión de la copia; si la persona se había desconectado, sigue desconectado", () => {
+  const vieja = { codigo: "K", v: 7, base: { "movs|a": "x" }, error: "red" };
+  assert.deepEqual(Vn.vinculoAlRestaurar(undefined, vieja, false), vieja);
+  assert.equal(Vn.vinculoAlRestaurar(undefined, vieja, true), undefined);
+  assert.equal(Vn.vinculoAlRestaurar(null, null, false), undefined);
+  assert.equal(Vn.vinculoAlRestaurar({ codigo: "OTRO", v: 2, base: {} }, vieja, true).codigo, "OTRO", "vale la conexión de ahora");
+});
+
+/* ---------- las platas, una por una ---------- */
+test("si los dos cambian las platas sin internet, queda lo que hizo cada uno: lo sumado, lo corregido y lo borrado", () => {
+  const juntas = (l, r, b) => Vn.juntar(new Map([["config|platas", l]]), new Map([["config|platas", r]]), b).get("config|platas");
+  const otra = { ...usdt, id: "p4", nombre: "Dólares", tipo: "usd", donde: undefined };
+  const B = Vn.huellas(new Map([["config|platas", platasDe([usdt, otra], 100)]]));
+  const ids = (p) => p.items.map((x) => x.id).sort();
+  assert.deepEqual(ids(juntas(platasDe([usdt, otra, cripto], 200), platasDe([usdt, otra, cedears], 300), B)), ["p1", "p2", "p3", "p4"], "cada uno sumó una");
+  // Uno corrige el monto de los USDT; el otro, después, borra los dólares.
+  const p = juntas(platasDe([{ ...usdt, monto: 77 }, otra], 200), platasDe([usdt], 300), B);
+  assert.deepEqual([ids(p), p.items[0].monto], [["p3"], 77]);
+  // La misma cambiada en los dos: gana lo más nuevo.
+  assert.equal(juntas(platasDe([{ ...usdt, monto: 1 }, otra], 200), platasDe([{ ...usdt, monto: 2 }, otra], 300), B).items.find((x) => x.id === "p3").monto, 2);
+  // Con lo que recordaba la versión anterior (sin huella por plata) no se pierde ninguna.
+  assert.deepEqual(ids(juntas(platasDe([usdt, cripto], 200), platasDe([usdt, cedears], 300), { "config|platas": "x" })), ["p1", "p2", "p3"]);
+});
+
+test("conectar dos dispositivos que ya tenían platas cargadas: quedan las de los dos", async () => {
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), celu = aparato([]), compu = aparato([]);
+  celu.d.config.platas = platasDe([usdt], 100); compu.d.config.platas = platasDe([cedears], 200);
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir); await sincro(celu, cl, srv.ir);
+  for (const x of [celu, compu]) assert.deepEqual(x.d.config.platas.items.map((p) => p.id).sort(), ["p2", "p3"]);
+  // Y borrar una después vale en los dos.
+  celu.d.config.platas = { ...celu.d.config.platas, items: celu.d.config.platas.items.filter((p) => p.id !== "p2"), mod: 300 };
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir);
+  assert.deepEqual(compu.d.config.platas.items.map((p) => p.id), ["p3"]);
 });

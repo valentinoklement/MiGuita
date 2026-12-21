@@ -73,8 +73,9 @@ after(async () => {
 const PRECIOS = `(() => { const real = window.fetch, hora = Math.floor(Date.now() / 1000), x = (c, v) => ({ totalAsk: v, totalBid: c, ask: v, bid: c, time: hora });
   const R = { "criptoya.com/api/usdt/ars/100": { belo: x(1700, 1750), binancep2p: x(1720, 1740), nexo: x(1710, 1745) }, "criptoya.com/api/btc/ars/0.01": { belo: x(80000000, 82000000) }, "data912.com/live/usa_stocks": [{ symbol: "AAPL", c: 200 }] };
   window.fetch = async (u, o) => { const k = Object.keys(R).find((y) => String(u).includes(y)); return k ? new Response(JSON.stringify(R[k])) : /criptoya|data912|binance|dolarapi|bluelytics/.test(String(u)) ? new Response("{}", { status: 404 }) : real(u, o); }; })();`;
-async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios = false } = {}) {
-  const { browserContextId } = await enviar("Target.createBrowserContext");
+// ventanaDe: otro celu de estos; abre una ventana más en ese mismo aparato, con los mismos datos guardados.
+async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios = false, ventanaDe = null } = {}) {
+  const browserContextId = ventanaDe?.contexto ?? (await enviar("Target.createBrowserContext")).browserContextId;
   const { targetId } = await enviar("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await enviar("Target.attachToTarget", { targetId, flatten: true });
   const s = (m, p) => enviar(m, p, sessionId);
@@ -93,7 +94,7 @@ async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios
     return r.result.value;
   };
   const c = {
-    ev, s, errores, pedidos, ancho,
+    ev, s, errores, pedidos, ancho, contexto: browserContextId,
     async hasta(cond, que = cond) {
       for (let i = 0; i < 100; i++) { if (await ev(cond).catch(() => false)) return; await esperar(50); }
       assert.fail("Nunca pasó: " + que + "\nEn pantalla: " + await c.texto().catch(() => "?"));
@@ -113,6 +114,10 @@ async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios
     async teclas(t) { for (const k of t) { await ev(`[...document.querySelectorAll("[data-act=tecla]")].find((b) => b.dataset.v === ${j(k)}).click()`); await esperar(25); } },
     // Primera vez en Android, sin la guía.
     async empezar() { await c.ir(); await c.clic("[data-act=seguirSinInstalar]"); for (let i = 0; i < 3; i++) await c.clic("[data-act=guiaSig]"); await esperar(80); },
+    // La persona pasa a esta ventana: si en otra se guardó algo, se tiene que abrir de nuevo sola.
+    async pasarA() { await s("Page.bringToFront"); await esperar(400); await c.hasta(`window.__miguitaLista === true || !!document.querySelector(".bloqueo")`, "que la ventana esté lista"); await esperar(80); },
+    async pin(n) { for (const k of [...n, "OK"]) await c.clic(`[data-act=pinTecla][data-v="${k}"], [data-act=pinNuevo][data-v="${k}"]`); },
+    guardado: (tienda) => ev(`new Promise((ok, mal) => { const r = indexedDB.open("miguita"); r.onerror = mal; r.onsuccess = () => { const q = r.result.transaction(${j(tienda)}).objectStore(${j(tienda)}).getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; q.onerror = mal; }; })`),
     async numero() { return ev(`document.querySelector(".tecard .big").innerText`); },
     async frase() { return ev(`[...document.querySelectorAll(".tecard .sub")].pop().innerText`); },
     async sinProblemas() {
@@ -274,7 +279,75 @@ paso("copia: se hace en un celu y se restaura en otro", async () => {
   await d.clic("[data-act=aplicarCopia]");
   await d.clic("[data-act=aplicarCopia]");
   await d.hasta(`window.__miguitaLista === true && /Alquiler/.test(document.querySelector("#app").innerText)`, "que vuelvan los datos");
+
+  // Con otros dispositivos conectados: la conexión de ahora sigue, y va marcada para que lo de la copia valga en todos (ver vinculo.js).
+  await d.ev(`new Promise((ok, mal) => { const r = indexedDB.open("miguita"); r.onerror = mal; r.onsuccess = () => { const t = r.result.transaction("config", "readwrite"); t.objectStore("config").put({ k: "vinculo", v: { codigo: "ABCD-EFGH-JKMN-PQRS", v: 7, base: { "movs|x": "1" } } }); t.oncomplete = () => { r.result.close(); ok(); }; }; })`);
+  await d.ir();
+  await d.clic(".nav [data-v=mas]");
+  await d.clic("[data-act=abrir][data-v=copias]");
+  await d.clic("[data-act=restaurarCopia]");
+  const doc = await d.s("DOM.getDocument"), campo = await d.s("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "[data-act=copiaArchivo]" });
+  await d.s("DOM.setFileInputFiles", { nodeId: campo.nodeId, files: [archivo] });
+  await esperar(150);
+  await d.escribir("[data-act=copiaC1]", "clave-de-prueba");
+  await d.clic("[data-act=abrirCopia]");
+  await d.ve(/Lo de la copia vuelve en todos tus dispositivos conectados/);
+  await d.ev(`window.__antes = true`);
+  await d.clic("[data-act=aplicarCopia]");
+  await d.clic("[data-act=aplicarCopia]");
+  await d.hasta(`!window.__antes && window.__miguitaLista === true`, "que se abra de nuevo");
+  const { codigo, v, base, copia } = (await d.guardado("config")).find((x) => x.k === "vinculo").v;
+  assert.deepEqual({ codigo, v, base, copia }, { codigo: "ABCD-EFGH-JKMN-PQRS", v: 0, base: {}, copia: true });
   await d.cerrar();
+});
+
+/* ---------- dos ventanas en el mismo aparato (la app instalada y una pestaña) ---------- */
+paso("dos ventanas: lo que se carga en una no pisa lo que se cargó en la otra", async () => {
+  const a = await celu();
+  await a.empezar();
+  await a.clic("[data-act=abrir][data-v=plata]"); await a.escribir("[data-act=plataMonto]", "100000"); await a.clic("[data-act=plataGuardar]");
+  await a.clic(".nav [data-v=inicio]"); await a.anotar("pan 1000");
+  const b = await celu({ ventanaDe: a });
+  await b.ir();
+  const sumar = async (c, nombre) => {
+    await c.clic(".nav [data-v=inicio]"); await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataNueva][data-v=inv]");
+    await c.escribir("[data-act=platCampo][data-k=nombre]", nombre); await c.escribir("[data-act=platCampo][data-k=monto]", "50000");
+    await c.clic("[data-act=plataEdGuardar]");
+  };
+  const platas = async () => (await a.guardado("config")).find((x) => x.k === "platas").v.items.map((x) => x.nombre).sort();
+  await b.anotar("leche 2000"); await sumar(b, "Plazo fijo");
+  await a.pasarA();
+  await a.ve(/Leche/);
+  await sumar(a, "Fondo común");
+  assert.deepEqual(await platas(), ["Fondo común", "Plazo fijo"]);
+  // Ir y venir sin tocar nada no la vuelve a abrir.
+  await b.pasarA(); await b.ev(`window.__sigue = true`); await a.pasarA(); await b.pasarA();
+  assert.equal(await b.ev(`window.__sigue`), true, "la ventana se abrió de nuevo sin motivo");
+  await a.sinProblemas(); await b.cerrar();
+});
+
+paso("dos ventanas con PIN: ponerlo, sacarlo y anotar en las dos no borra nada", async () => {
+  const a = await celu(), dice = async (c, ...res) => { await c.clic(".nav [data-v=inicio]"); for (const r of res) await c.ve(r); };
+  const seguridad = async (c) => { await c.clic(".nav [data-v=mas]"); await c.clic("[data-act=abrir][data-v=seguridad]"); };
+  await a.empezar(); await a.anotar("pan 1000");
+  const b = await celu({ ventanaDe: a });
+  await b.ir(); await a.pasarA();
+  // Se pone el PIN en la primera: la segunda lo pide y nada queda guardado sin cifrar.
+  await seguridad(a); await a.clic("[data-act=ponerPin]"); await a.pin("1234"); await a.pin("1234"); await a.ve(/quedaron cifrados/);
+  await b.pasarA(); await b.ve(/Poné tu PIN/); await b.pin("1234"); await b.hasta(`window.__miguitaLista === true`, "que abra");
+  await b.anotar("leche 2000"); await dice(b, /Pan/, /Leche/); await esperar(500);
+  assert.deepEqual(await b.guardado("movs"), []);
+  // De vuelta en la primera, que tenía los datos de antes: se abre de nuevo y suma, no pisa.
+  const volverConPin = async (c) => { await c.pasarA(); await c.ve(/Poné tu PIN/); await c.pin("1234"); await c.hasta(`window.__miguitaLista === true`, "que abra"); await esperar(80); };
+  await volverConPin(a);
+  await a.anotar("nafta 3000"); await dice(a, /Pan/, /Leche/, /Nafta/); await esperar(500);
+  // La segunda queda pidiendo el PIN mientras en la primera se lo saca: escribirlo ahí borraba todo.
+  await b.pasarA(); await b.ve(/Poné tu PIN/);
+  await volverConPin(a); await seguridad(a); await a.clic("[data-act=quitarPin]"); await a.clic("[data-act=quitarPin]"); await a.ve(/Se quitó el PIN/);
+  await b.pin("1234");
+  await b.hasta(`window.__miguitaLista === true`, "que abra sin PIN"); await dice(b, /Pan/, /Leche/, /Nafta/);
+  assert.equal((await b.guardado("movs")).length, 3);
+  await a.sinProblemas(); await b.cerrar();
 });
 
 paso("invitado a un grupo: entiende dónde cayó y se suma", async () => {
