@@ -495,6 +495,7 @@ em.nuevo{font-style:normal;font-size:10px;font-weight:800;text-transform:upperca
 .cat{overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto}
 .letra-fila .chips{flex:1 1 100%}
 .row.total{font-weight:800;font-size:16px;border-top:2.4px solid var(--lbox)}
+.row.parte{border-top:0;min-height:0;padding:3px 0 3px 12px;font-size:13.5px;opacity:.82}
 /* La barrita de Safari del instructivo del iPhone, con el botón que hay que tocar resaltado. */
 .safari{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:99px;background:#F3EFE7;color:#1C1C1E;font:600 14px system-ui,sans-serif}
 .safari.viejo{border-radius:14px}

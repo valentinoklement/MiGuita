@@ -14,7 +14,7 @@ import { categoriasIniciales, mediosIniciales, NUEVAS_V10, TAMBIEN_SE_LLAMA, RES
 import { NOTIF_INICIAL } from "./avisos.js";
 import { LEXICO_GASTO, quitarAcentos } from "./lexico.js";
 
-export const VERSION = 11;
+export const VERSION = 12;
 
 // Nombre de cada lista guardada y su clave.
 export const LISTAS = { movs: "id", dias: "fecha", presupuestos: "id", metas: "id", deudas: "id", fijos: "id", grupos: "id", cotizaciones: "id", tarjetas: "id", compras: "id" };
@@ -110,6 +110,9 @@ const MIGRACIONES = [
   // dólares que mueven la plata) y un dispositivo sin actualizar los borraba para todos al tocarlos. Con otro número, ese dispositivo deja de
   // guardar en el servidor y pide actualizar. deVieja: este recién se actualiza; la primera vez que se junta, recupera lo que haya borrado sin saber.
   (d) => (d.config?.vinculo ? { ...d, config: { ...d.config, vinculo: { ...d.config.vinculo, deVieja: true } } } : d),
+  // 11 → 12: tampoco cambia lo guardado. Desde e33-1 las platas llevan de cuál sale lo que se gasta (respaldo) y los movimientos, lo que la app
+  // movió sola por ellos (cub, aPlata). Una versión anterior los perdería al guardar, así que con otro número pide actualizar antes de compartir.
+  (d) => d,
 ];
 
 export function migrar(datos) {

@@ -529,7 +529,11 @@ test("alarma: si aparece un camino nuevo que anota movimientos, hay que sumarlo 
   // 2026-12-16: 27 → 31. «Deshacer» en un grupo devuelve los movimientos como estaban (copiaGrupo), y lo pagado en un grupo en dólares que
   // esperaba el valor del dólar se anota cuando aparece (loQueEsperabaElDolar, con la misma cuenta de siempre: movimientosDeGrupo). «Pasar a pesos» (plataAPesos) marca como previo lo que ya quedó adentro del número, y su deshacer lo devuelve:
   // no anota movimientos. La cuenta es sumarPesos (saldo.js): está en simular() (pasarAPesos) y en su prueba.
-  const CAMINOS = 31;
+  // 2026-12-22: 31 → 32. Con una plata de respaldo elegida y sin pesos cargados, el número de ahora pasa a ser el punto de partida
+  // (respaldoAlDia): marca como previo lo que ya quedó adentro, con la misma cuenta de «Pasar a pesos» (sumarPesos). No anota movimientos.
+  // Lo que la plata de respaldo cambia en cada camino de los de siempre (lo que sale, lo que vuelve, lo que entra) está en
+  // tests/respaldo.test.mjs, contra una billetera hecha aparte.
+  const CAMINOS = 32;
   const usos = (leer("../src/ui/app.js").match(/\bguardarMov\b/g) || []).length - 1; // sin contar donde se define
   assert.equal(usos, CAMINOS, "cambió la cantidad de lugares que guardan movimientos en app.js (había " + CAMINOS + ", hay " + usos + ")");
   // Y ninguna otra pantalla guarda movimientos por su cuenta: todo pasa por app.js.

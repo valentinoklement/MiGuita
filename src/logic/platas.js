@@ -1,16 +1,24 @@
-// Tus platas: además de los pesos del número de Inicio, lo que tengas en dólares, cripto, inversiones u otro lado.
-//   cfg.platas: { items: [...], orden: [ids], ocultas: [ids], mod (cuándo se cambió) }. Viaja entre tus dispositivos.
+// Tus platas: además de los pesos, lo que tengas en dólares, cripto, inversiones u otro lado.
+//   cfg.platas: { items: [...], orden: [ids], ocultas: [ids], respaldo?, porPreguntar?, mod (cuándo se cambió) }. Viaja entre tus dispositivos.
+//   respaldo: de cuál sale la plata cuando los pesos no alcanzan (el id de una en dólares; "" si la persona dijo que de ninguna; sin el dato,
+//             todavía no se le preguntó). porPreguntar: dólares guardados en metas de los que falta saber si están dentro de esa plata.
+//             metasVistas: ya se eligió una vez (lo guardado hasta ese momento ya se preguntó). Ver respaldo.js.
 //   item: { id, tipo: "usd"|"usdt"|"usdc"|"cripto"|"acc"|"inv"|"otra", nombre, moneda: "USD"|"ARS", monto (centavos), color (0 a 5), fecha "AAAA-MM-DD" (cuándo cambió el monto),
 //           donde?: la app donde está (usdt, usdc, cripto; ver APPS en precios.js), mercado?: "us"|"cedear"|"ar" (acc),
-//           cosas?: [{ t: "BTC", n: 0.015 }] (cripto y acc: qué hay y cuánto; ahí monto es solo lo que valía al guardar, para los dispositivos con una versión vieja) }
+//           cosas?: [{ t: "BTC", n: 0.015 }] (cripto y acc: qué hay y cuánto; ahí monto es solo lo que valía al guardar, para los dispositivos con una versión vieja),
+//           desde?: cuándo la persona escribió a mano cuánto hay (lo que la app había movido sola antes de eso ya no se deshace) }
+// El monto de una plata de respaldo puede tener más de dos decimales: lo que sale de ella es justo lo que faltaba en pesos, al precio de ese momento.
 // Lo que hay lo pone la persona; lo que vale en pesos lo dice el precio del día (cfg.precios, ver precios.js): el de su app para cripto, el del mercado para acciones.
-// Los montos se actualizan a mano. "pesos" (lo que te queda, que se mueve con lo que anotás) y "total" no son items: siempre están en la lista.
+// Los montos se actualizan a mano, salvo el de la plata de respaldo. "pesos" (los pesos, que se mueven con lo que anotás) y "total" (todo junto:
+// es el «Te queda» cuando hay más de una plata) no son items: siempre están en la lista.
 // cfg.vistaPlata (de cada dispositivo) es la última que quedó a la vista.
 import { aPesos } from "./dolar.js";
 import { claveCripto, claveAccion, appValida, mercadoValido, leerTicker, MERCADOS } from "./precios.js";
 
 export const TIPOS_PLATA = [["usd", "Dólares", "USD"], ["usdt", "USDT", "USD"], ["usdc", "USDC", "USD"], ["cripto", "Otras cripto", "USD"], ["acc", "Acciones", "USD"], ["inv", "Inversiones", "ARS"], ["otra", "Otra", "ARS"]];
 export const CON_APP = ["usdt", "usdc", "cripto"], CON_COSAS = ["cripto", "acc"], MAX_COSAS = 30;
+// De cuáles puede salir sola la plata cuando los pesos no alcanzan: las que son un solo número en dólares.
+export const PUEDE_RESPALDAR = ["usd", "usdt", "usdc"];
 const COLOR_DE = { usd: 0, usdt: 1, usdc: 2, inv: 3, otra: 4, cripto: 5, acc: 3 };
 const CANT_COLORES = 6;
 const ETIQUETAS = { usd: "US$ ", usdt: "USDT ", usdc: "USDC " };
@@ -40,7 +48,12 @@ export function limpiar(p) {
   const ids = ["total", "pesos", ...items.map((x) => x.id)];
   const orden = [...new Set([...(Array.isArray(p?.orden) ? p.orden : []).filter((i) => ids.includes(i)), ...ids])];
   const ocultas = (Array.isArray(p?.ocultas) ? p.ocultas : []).filter((i) => ids.includes(i));
-  return { items, orden, ocultas };
+  const r = { items, orden, ocultas };
+  // Si la plata elegida ya no está (o cambió de tipo), se vuelve a preguntar: el dato se va. El «de ninguna» queda.
+  if (p?.respaldo === "" || items.some((x) => x.id === p?.respaldo && PUEDE_RESPALDAR.includes(x.tipo) && !x.cosas)) r.respaldo = p.respaldo;
+  if (r.respaldo && Number.isFinite(p.porPreguntar) && p.porPreguntar > 0) r.porPreguntar = p.porPreguntar;
+  if (p?.metasVistas === true) r.metasVistas = true; // ya se eligió una vez: lo guardado en metas hasta ese momento ya se preguntó
+  return r;
 }
 
 // Lo que se ve en Inicio, en orden. El total recién tiene sentido con dos platas para sumar y con los pesos cargados.
@@ -106,6 +119,15 @@ export function totalDe(p, usar, dolar, precios = {}) {
     if (x.cosas && (dolar || x.mercado !== "us")) faltan.push(...sinPrecio(x, dolar, precios)); else if (v === null) sinDolar = true;
   }
   return { pesos, usd: dolar ? Math.round(pesos * 100 / dolar) : null, sinDolar, ...(faltan.length && { faltan }) };
+}
+
+// El «Te queda» de verdad. Con otra plata a la vista además de los pesos es la suma de todas (la vista "total"); si no, los pesos solos.
+// usar: lo que queda en pesos (null si todavía no hay un número). Con algo en dólares va en pesos enteros, como se muestra en Inicio.
+export function quedaCon(p, usar, dolar, precios = {}) {
+  if (usar === null || usar === undefined) return null;
+  if (!vistas(p, { conPesos: true }).includes("total")) return usar;
+  const t = totalDe(p, usar, dolar, precios);
+  return limpiar(p).items.some((x) => x.moneda === "USD") ? Math.round(t.pesos / 100) * 100 : t.pesos;
 }
 
 export function moverVista(p, id, delta) {

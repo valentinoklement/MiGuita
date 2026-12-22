@@ -3,6 +3,7 @@
 // este módulo lo lee, encuentra las columnas de fecha, detalle y monto, y arma los movimientos con su categoría.
 import { adivinarCategoria } from "./anotar.js";
 import { paraAdivinar } from "./categorias.js";
+import { descomprimir } from "./comprimir.js";
 
 /* ---------- CSV ---------- */
 export function leerCSV(texto) {
@@ -26,10 +27,7 @@ export function leerCSV(texto) {
 }
 
 /* ---------- Excel (.xlsx): un zip con XML adentro ---------- */
-async function inflar(bytes) {
-  const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(s).arrayBuffer());
-}
+const inflar = (bytes) => descomprimir(bytes, 60_000_000);
 async function archivosZip(u8) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let fin = -1;

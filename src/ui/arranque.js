@@ -59,7 +59,8 @@
     }
   }
   addEventListener("error", function (e) { if (e.message) fallo(e.message + " (" + String(e.filename || "").split("/").pop() + ":" + e.lineno + ")"); });
-  addEventListener("unhandledrejection", function (e) { var r = e.reason; fallo((r && (r.stack || r.message)) || r || "promesa"); });
+  // En Safari el recorrido (stack) no trae el mensaje del error: se manda aparte, que es lo que dice qué pasó.
+  addEventListener("unhandledrejection", function (e) { var r = e.reason, m = r && r.message ? String(r.message) : "", s = r && r.stack ? String(r.stack) : ""; fallo((m && s.indexOf(m) < 0 ? m + " | " : "") + (s || m) || r || "promesa"); });
   // La base no puede abrir porque otra ventana vieja la tiene tomada.
   window.__miguitaBloqueo = function () {
     caja("bloqueo-base", "top:0;bottom:0;padding:32px 24px", "MiGuita está abierta en otra ventana", "Tus datos están bien. Cerrá la otra ventana o pestaña de MiGuita para poder seguir.");

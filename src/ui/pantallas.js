@@ -1,11 +1,12 @@
 // Pantallas de MiGuita. Cada función devuelve HTML; los textos de la persona pasan siempre por esc().
 import { AYUDAS } from "./ayuda.js";
-import { apartado, podesUsar, ahorroSinPreguntar, parteDePlata, tuPlata, enElMes, deCuanto, desglose, saldoEfectivo } from "../logic/saldo.js";
+import { apartado, podesUsar, ahorroSinPreguntar, parteDePlata, tuPlata, enElMes, deCuanto, desglose, saldoEfectivo, enMetas, loQueDijo } from "../logic/saldo.js";
 import { navegadorActual } from "./primera.js";
 import { puedeGrabar } from "./voz.js";
 import { Art } from "../art/art.js";
 import { COLORES_PLATA } from "../art/extra.js";
-import { limpiar as limpiarPlatas, vistas as vistasPlata, elegirVista, totalDe, enPesos, etiquetaDe, letraDe, cambioDe, appDelPrecio, sinPrecio } from "../logic/platas.js";
+import { limpiar as limpiarPlatas, vistas as vistasPlata, elegirVista, totalDe, enPesos, etiquetaDe, letraDe, cambioDe, appDelPrecio, sinPrecio, quedaCon } from "../logic/platas.js";
+import { respaldoDe, candidatas } from "../logic/respaldo.js";
 import { nombreApp } from "../logic/precios.js";
 import { formatear, evaluar } from "../logic/dinero.js";
 import { RESPALDO, BILLETERAS, BILLETERA_GENERAL } from "../logic/categorias.js";
@@ -115,6 +116,24 @@ export function crearVistas(st, hoy) {
       (c ? `<b>${formatear(c.valor)}</b>` + (hoyC?.compra ? `<small>si vendés, ${formatear(hoyC.compra)}</small>` : c.estimado ? `<small>del ${c.fecha.slice(8, 10)}/${c.fecha.slice(5, 7)}</small>` : "") : `<small>${st.dolarCargando ? "buscando…" : "sin precio todavía"}</small>`) + `<i aria-hidden="true">›</i></button>`;
   }
 
+  // Una plata nombrada dentro de una frase: «tus USDT», «tus dólares» o, si le puso otro nombre, «Belo» entre comillas.
+  // Devuelve texto sin escapar: en una pantalla va con esc().
+  const deTus = (x) => (x.nombre.toLowerCase() === "dólares" ? "tus dólares" : /^usd[tc]$/i.test(x.nombre) ? "tus " + x.nombre.toUpperCase() : "«" + x.nombre + "»");
+  // El «Te queda» con todas las platas: { total, otras (lo que no son pesos), partes: [[nombre, texto]] }, o null si son solo los pesos.
+  // usar: lo que queda en pesos. Es la misma cuenta que el pan de Inicio.
+  function conPlatas(usar) {
+    const p = limpiarPlatas(st.cfg.platas);
+    if (usar === null || usar === undefined || !vistasPlata(p, { conPesos: true }).includes("total")) return null;
+    const dolar = dolarDe(hoy)?.valor || 0, precios = st.cfg.precios || {}, total = quedaCon(p, usar, dolar, precios);
+    const partes = p.items.filter((x) => !p.ocultas.includes(x.id)).map((x) => {
+      const v = enPesos(x, dolar, precios);
+      // «USDT 738,30»; si le puso otro nombre, «Belo · USDT 738,30».
+      const cuanto = x.cosas || x.moneda !== "USD" ? "" : formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
+      return [cuanto.toLowerCase().startsWith(x.nombre.toLowerCase() + " ") ? cuanto : esc(x.nombre) + (cuanto ? " · " + cuanto : ""), v === null ? "sin precio" : plata(entero(v))];
+    });
+    return { total, otras: total - usar, partes: [...(p.ocultas.includes("pesos") ? [] : [["Pesos", plata(usar)]]), ...partes] };
+  }
+
   /* ---------- la tarjeta del número de Inicio ---------- */
   // Con una sola plata es un botón que lleva al detalle. Con varias, arriba del número van los puntitos de colores y tocarlo pasa a la siguiente.
   function tarjetaPlata(conPlata, r, actual, guiando, saldo) {
@@ -125,17 +144,27 @@ export function crearVistas(st, hoy) {
     const cot = dolarDe(hoy), dolar = cot?.valor || 0, conDolar = esc(dolarDicho(st.cfg.dolar.tipo)), precios = st.cfg.precios || {};
     const delMes = conPlata ? enElMes(saldo, st.movs, st.mes, st.metas, idsTarjeta()) : null;
     const claseDe = (id) => (id === "total" ? "pd-total" : id === "pesos" ? "pd-pesos" : "pd-" + platas.items.find((x) => x.id === id).color);
-    const nombreDe = (id) => (id === "total" ? "Todo junto" : id === "pesos" ? "Pesos" : esc(platas.items.find((x) => x.id === id).nombre));
+    const nombreDe = (id) => (id === "total" ? "Te queda" : id === "pesos" ? "Pesos" : esc(platas.items.find((x) => x.id === id).nombre));
+    // La cuenta del mes en una frase. «De $Y» solo cuando da: Y − lo gastado = lo que te queda (deCuanto); otras: lo que hay fuera de los pesos.
+    // Con algo sin pagar en la tarjeta, la frase lo dice: esa plata sigue ahí, pero ya tiene destino. Si se pagó la tarjeta de compras de antes, también.
+    const fraseDelMes = (otras = 0) => {
+      const { gastado, neto, tarjeta } = delMes, de = deCuanto(delMes), partes = [];
+      if (gastado) partes.push(de !== null ? `Gastaste ${plata(gastado)} de ${plata(de + otras)}` : neto === 0 ? `Este mes gastaste ${plata(gastado)}` : `Gastaste ${plata(gastado)}`);
+      if (tarjeta.debe > 0) partes.push(`tarjeta por pagar: ${plata(tarjeta.debe)}`);
+      else if (neto < 0) partes.push(`pagaste la tarjeta: ${plata(-neto)}`); // el mismo número que el renglón de Resumen
+      const frase = partes.join(" · ") || "Todavía no gastaste nada este mes";
+      return frase[0].toUpperCase() + frase.slice(1);
+    };
     const puntos = varias ? `<span class="plata-puntos" aria-hidden="true">${vs.map((id) => `<i class="pd ${claseDe(id)}${id === vista ? " on" : ""}"></i>`).join("")}</span>` : "";
     const pista = varias && !st.cfg.plataTocada ? `<span class="plata-pista">Tocá para ver tus otras platas</span>` : "";
 
     let dibujo, titulo, numero, abajo;
     if (vista === "total") {
       // El pan es toda la plata junta (pedido del usuario, 2026-12-16): se va comiendo con lo que gastás en el mes, igual que cuando hay una sola.
-      const usar = delMes?.usar ?? 0, t = totalDe(platas, usar, dolar, precios), hubo = t.pesos - usar + (delMes?.hubo ?? usar);
-      dibujo = Art.pan(t.pesos <= 0 ? 0 : platas.ocultas.includes("pesos") || hubo <= 0 ? 1 : Math.min(1, t.pesos / hubo)); titulo = "Todo junto"; numero = plata(platas.items.some((x) => x.moneda === "USD") ? entero(t.pesos) : t.pesos);
-      const metas = apartado(saldo, st.metas);
-      abajo = (t.sinDolar ? "Falta el valor del dólar" : t.faltan ? "Falta sumar " + esc(t.faltan.join(" y ")) + ": no tengo el precio" : t.usd !== null ? "≈ " + usd(entero(t.usd)) : "En pesos") + (metas ? ` · aparte, ${plata(metas)} en metas` : "");
+      // Y es el «Te queda» (pedido del usuario, 2026-12-22): un solo número con todo lo que se puede usar; los pesos son una parte más.
+      const usar = delMes?.usar ?? 0, t = totalDe(platas, usar, dolar, precios), hubo = t.pesos - usar + (delMes?.hubo ?? usar), queda = quedaCon(platas, usar, dolar, precios);
+      dibujo = Art.pan(t.pesos <= 0 ? 0 : platas.ocultas.includes("pesos") || hubo <= 0 ? 1 : Math.min(1, t.pesos / hubo)); titulo = queda < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(queda));
+      abajo = fraseDelMes(t.pesos - usar) + " · " + (t.sinDolar ? "falta el valor del dólar" : t.faltan ? "falta sumar " + esc(t.faltan.join(" y ")) + ": no tengo el precio" : t.usd !== null ? ("≈ " + usd(entero(t.usd))).replace(/ /g, "\u00a0") : "en pesos");
     } else if (vista !== "pesos") {
       const x = platas.items.find((y) => y.id === vista), v = enPesos(x, dolar, precios), cambio = cambioTexto(cambioDe(x, dolar, precios));
       dibujo = Art.platas(COLORES_PLATA[x.color], letraDe(x)); titulo = esc(x.nombre); numero = x.cosas ? (v === null ? "Sin precio" : plata(entero(v))) : formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
@@ -144,17 +173,15 @@ export function crearVistas(st, hoy) {
       else if (app !== null && v !== null) abajo = `≈ ${plata(entero(v))} · ${app ? "en " + nombreApp(app) : "dólar cripto"}${cambio ? " · " + cambio : ""}`;
       else abajo = x.moneda !== "USD" ? (x.fecha === hoy ? "Actualizada hoy" : x.fecha ? "Actualizada el " + x.fecha.slice(8, 10) + "/" + x.fecha.slice(5, 7) : "En pesos") : v === null ? "Falta el valor del dólar" : `≈ ${plata(entero(v))} · ${conDolar}`;
     } else if (conPlata) {
-      const { usar, gastado, neto, tarjeta } = delMes, de = deCuanto(delMes);
-      // Con «Todo junto» a la vista, el pan es de él y los pesos son una moneda más.
-      dibujo = vs.includes("total") ? Art.platas("#5BB5E6", "$") : Art.pan(parteDePlata(saldo, st.movs, st.mes, st.metas, idsTarjeta())); titulo = usar < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(usar));
-      // Una sola frase con la cuenta. «De $Y» solo cuando da: Y − lo gastado = lo que te queda (deCuanto). Con algo sin pagar en la tarjeta,
-      // la frase lo dice: esa plata sigue en «Te queda», pero ya tiene destino. Si se pagó la tarjeta de compras de antes, también.
-      const partes = [];
-      if (gastado) partes.push(de !== null ? `Gastaste ${plata(gastado)} de ${plata(de)}` : neto === 0 ? `Este mes gastaste ${plata(gastado)}` : `Gastaste ${plata(gastado)}`);
-      if (tarjeta.debe > 0) partes.push(`tarjeta por pagar: ${plata(tarjeta.debe)}`);
-      else if (neto < 0) partes.push(`pagaste la tarjeta: ${plata(-neto)}`); // el mismo número que el renglón de Resumen
-      const frase = partes.join(" · ") || "Todavía no gastaste nada este mes";
-      abajo = frase[0].toUpperCase() + frase.slice(1) + (usar < 0 ? ". Pasa, ya se acomoda" : "");
+      const { usar } = delMes, resp = respaldoDe(platas);
+      if (vs.includes("total")) {
+        // Con todo junto a la vista, ese es el «Te queda» y el pan; los pesos son una parte más, con su nombre.
+        dibujo = Art.platas("#5BB5E6", "$"); titulo = "Pesos"; numero = plata(usar);
+        abajo = resp && usar <= 0 ? "Lo que gastás sale de " + esc(deTus(resp)) : resp ? "Cuando no alcanzan, sale de " + esc(deTus(resp)) : usar < 0 ? "Gastaste más pesos de los que tenías" : "Lo que tenés en pesos";
+      } else {
+        dibujo = Art.pan(parteDePlata(saldo, st.movs, st.mes, st.metas, idsTarjeta())); titulo = usar < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(usar));
+        abajo = fraseDelMes() + (usar < 0 ? ". Pasa, ya se acomoda" : "");
+      }
     } else {
       dibujo = Art.pan(r.queda); titulo = actual ? "Gastaste este mes" : "En " + mesTexto(st.mes).toLowerCase() + " gastaste"; numero = plata(r.gastos);
       abajo = !actual && r.ingresos ? "Entraron " + plata(r.ingresos) : varias ? "En «Ver el detalle» está en qué se fue" : "Tocá para ver en qué se fue";
@@ -169,9 +196,10 @@ export function crearVistas(st, hoy) {
     const clases = "hr plata-cuerpo" + largo;
     if (!varias) return `<button class="card pp tecard solo" data-act="abrir" data-v="resumen" aria-label="Ver de dónde sale lo que te queda"><span class="${clases}">${cuerpo}</span><span class="ver-res">${pie("Ver el detalle")}</span></button>`;
     const proxima = vs[(pos + 1) % vs.length];
-    const esPesos = vista === "pesos";
+    // El detalle del «Te queda» está en Resumen: va con todo junto o, si no está a la vista, con los pesos. De los pesos se va a corregirlos.
+    const [donde, texto] = vista === "total" || (vista === "pesos" && !vs.includes("total")) ? ["resumen", "Ver el detalle"] : vista === "pesos" ? ["plata", "Mis pesos"] : ["platas", "Ver mis platas"];
     return `<div class="card pp tecard solo"><button class="plata-toca" data-act="plataSig" aria-label="Mostrando ${nombreDe(vista)}, ${numero}. Tocá para ver ${nombreDe(proxima)}"><span class="${clases}">${cuerpo}</span></button>` +
-      `<button class="ver-res" data-act="abrir" data-v="${esPesos ? "resumen" : "platas"}">${pie(esPesos ? "Ver el detalle" : "Ver mis platas")}</button></div>`;
+      `<button class="ver-res" data-act="abrir" data-v="${donde}">${pie(texto)}</button></div>`;
   }
 
   /* ---------- Inicio ---------- */
@@ -217,7 +245,7 @@ export function crearVistas(st, hoy) {
     }
     if (st.dudaSaldo) {
       const entro = st.dudaSaldo.ids.every((id) => st.movs.find((x) => x.id === id)?.tipo === "ingreso");
-      h += crd(`<b class="pregunta">${entro ? `¿Esta plata ya estaba dentro de los ${plata(st.cfg.saldo.monto)} que me dijiste?` : `¿Ya habías pagado esto cuando me dijiste que tenías ${plata(st.cfg.saldo.monto)}?`}</b><div class="sub">${entro ? "Si ya estaba, no te la sumo de nuevo." : "Si ya lo habías pagado, no te lo resto de nuevo."}</div>` +
+      h += crd(`<b class="pregunta">${entro ? `¿Esta plata ya estaba dentro de los ${plata(loQueDijo(st.cfg.saldo))} que me dijiste?` : `¿Ya habías pagado esto cuando me dijiste que tenías ${plata(loQueDijo(st.cfg.saldo))}?`}</b><div class="sub">${entro ? "Si ya estaba, no te la sumo de nuevo." : "Si ya lo habías pagado, no te lo resto de nuevo."}</div>` +
         `<div class="chips"><button class="pp" data-act="saldoYa" aria-pressed="true">${entro ? "Sí, ya estaba" : "Sí, ya estaba pago"}</button><button class="pp" data-act="saldoNo">${entro ? "No, sumala" : "No, restalo"}</button></div>`, "aviso");
     }
     // Se pagó la tarjeta y una parte no la cubren compras con crédito anotadas: si esas compras se anotaron sin decir «crédito»,
@@ -235,6 +263,16 @@ export function crearVistas(st, hoy) {
     const sinPreguntar = guiando ? 0 : ahorroSinPreguntar(st.cfg.saldo, st.metas);
     if (sinPreguntar) h += crd(`<b class="pregunta">¿Lo que guardaste para tus metas está dentro de tu plata?</b><div class="sub">Son ${plata(sinPreguntar)}. Si está adentro, te muestro solo lo que podés usar.</div>` +
       `<div class="chips"><button class="pp" data-act="ahorroAdentro" aria-pressed="true">Sí, está adentro</button><button class="pp" data-act="ahorroAparte">No, lo tengo aparte</button></div>`, "aviso");
+    // Quien tiene plata en dólares o USDT: ¿de ahí sale lo que gasta? Se pregunta una vez; después se cambia en Mis platas (ver logic/respaldo.js).
+    const misPlatas = limpiarPlatas(st.cfg.platas), paraElegir = !guiando && actual && misPlatas.respaldo === undefined ? candidatas(misPlatas).slice(0, 3) : [];
+    if (paraElegir.length) h += crd(`<b class="pregunta">¿Lo que gastás sale de ${paraElegir.length === 1 ? esc(deTus(paraElegir[0])) : "tus dólares"}?</b>` +
+      `<div class="sub">Si es así, no hace falta que anotes cada vez que los pasás a pesos. Primero se gastan los pesos que tengas y, cuando no alcanzan, lo que falta sale solo de ahí, al precio del día. Lo que cobres en dólares también entra ahí.</div>` +
+      `<div class="chips">${paraElegir.map((x, i) => `<button class="pp" data-act="respaldoSi" data-v="${esc(x.id)}"${i ? "" : ' aria-pressed="true"'}>${paraElegir.length === 1 ? "Sí, sale de ahí" : "Sí, de " + esc(x.nombre)}</button>`).join("")}<button class="pp" data-act="respaldoNo">No</button></div>`, "aviso");
+    // Lo que ya había guardado en metas en dólares puede estar dentro del número que cargó en esa plata, o aparte.
+    const resp = respaldoDe(misPlatas);
+    if (!guiando && resp && misPlatas.porPreguntar) h += crd(`<b class="pregunta">¿Lo que guardaste en metas en dólares está dentro de ${esc(deTus(resp))}?</b>` +
+      `<div class="sub">Son ${plata(misPlatas.porPreguntar, { moneda: "US$ " })}, y cargaste que tenés ${plata(resp.monto, { moneda: etiquetaDe(resp) })}. Si están adentro, los resto: así ves solo lo que podés usar.</div>` +
+      `<div class="chips"><button class="pp" data-act="metasUsdAdentro" aria-pressed="true">Sí, están adentro</button><button class="pp" data-act="metasUsdAparte">No, los tengo aparte</button></div>`, "aviso");
     // Un solo cartel de bienvenida por vez, para no llenar la pantalla. Lo que cobrás y tu nombre se piden acá, sin obligar.
     const reales = st.movs.filter((m) => !m.id.startsWith("ej_")).length;
     // Quien tenía PIN en la dirección vieja no puede quedar sin protección sin enterarse.
@@ -371,21 +409,25 @@ export function crearVistas(st, hoy) {
     const dias = gastosPorDia(gm, st.mes);
     const max = Math.max(...dias), diaMax = dias.indexOf(max);
     // Con la plata cargada, arriba va la cuenta del número de Inicio, con lo de este mes. Así nunca aparecen dos números distintos para lo mismo.
-    const d = actual ? desglose(saldoEfectivo(st.cfg.saldo, st.movs), st.movs, st.metas, st.mes, idsTarjeta()) : null;
+    // Con otras platas a la vista, lo que te queda es todo junto: lo que no son pesos se suma a lo que había y a lo que queda, y la cuenta cierra igual.
+    const d0 = actual ? desglose(saldoEfectivo(st.cfg.saldo, st.movs), st.movs, st.metas, st.mes, idsTarjeta()) : null, cp = d0 ? conPlatas(d0.queda) : null;
+    const d = cp ? { ...d0, tenias: d0.tenias + cp.otras, queda: cp.total } : d0, enDolaresGuardado = cp ? enMetas(st.metas, "USD") : 0;
     const fila2 = (t, v, primera) => `<div class="row${primera ? " f" : ""}"><span>${t}</span><span>${v}</span></div>`;
     // Lo que falta pagar de la tarjeta ya tiene destino: no entra en lo que se puede gastar por día.
     const porDia = (() => { const usar = !actual ? 0 : d ? d.queda - d.debeTarjeta : r.teQueda; return usar > 0 ? `<div class="sub">Podés gastar ${plata(Math.floor(usar / r.faltan / 100) * 100)} por día hasta fin de mes.</div>` : ""; })();
     const enDolares = (() => { const v = dolarDe(referencia(st.mes, hoy)); return v && r.gastos ? `<div class="sub">≈ ${formatear(Math.round(r.gastos * 100 / v.valor), { moneda: "US$ ", oculto: st.cfg.ocultar }).replace(/,\d\d$/, "")} gastados · ${esc(dolarDicho(st.cfg.dolar.tipo))} ${formatear(v.valor)}</div>` : ""; })();
     let h = back("Inicio") + hdr(mesNav(), "Resumen", estadoDelMes(st.mes, r), "resumen") + (d ?
-      crd(lbl("De dónde sale lo que te queda") + (d.tenias > 0 ? fila2("Empezaste con", plata(d.tenias), true) : "") +
+      crd(lbl("De dónde sale lo que te queda") + (d.tenias > 0 ? fila2(cp ? "Tenías, al precio de hoy" : "Empezaste con", plata(d.tenias), true) : "") +
         (d.entro ? fila2("Te entró", plata(d.entro, { signo: true }), d.tenias <= 0) : "") + (d.gasto ? fila2("Gastaste", plata(-d.gasto), d.tenias <= 0 && !d.entro) : "") +
         (d.tarjeta > 0 ? fila2(d.debeTarjeta > 0 ? "Con crédito, todavía no salió de tu plata" : "Con crédito, no salió de tu plata", plata(d.tarjeta, { signo: true })) : d.tarjeta < 0 ? fila2("Pagaste la tarjeta (compras de antes)", plata(d.tarjeta)) : "") +
         (d.metas ? fila2("Guardado para tus metas", plata(-d.metas)) : "") +
         `<div class="row total"><span>${d.queda < 0 ? "Estás abajo" : "Te queda"}</span><span>${plata(Math.abs(d.queda))}</span></div>` +
+        (cp ? cp.partes.map(([n, v]) => `<div class="row parte"><span>${n}</span><span>${v}</span></div>`).join("") +
+          (enDolaresGuardado ? `<div class="sub">Lo que guardaste en metas en dólares (${plata(enDolaresGuardado, { moneda: "US$ " })}) va aparte: no está en esta cuenta.</div>` : "") : "") +
         (d.debeTarjeta ? `<div class="row"><span>Tarjeta por pagar</span><span>${plata(d.debeTarjeta)}</span></div><div class="sub">${TARJETA_SIGUE}</div><div class="chips"><button class="pp" data-act="pagarTarjeta" aria-pressed="true">Pagué la tarjeta</button></div>` +
           (pagoParaSaldar(st.movs, idsTarjeta()) ? `<button class="link chico izq" data-act="tarjetaSaldada">Ya la pagué toda: quedó una diferencia</button>` : "") : "") +
         (d.tenias < 0 ? `<div class="sub">No todo está anotado: hubo plata que se movió sin pasar por acá.</div>` : "") +
-        `<div class="sub">¿No coincide con lo que tenés de verdad?</div><div class="chips"><button class="pp" data-act="corregirPlata">Corregir mi plata</button></div>`) + (porDia || enDolares ? crd(porDia + enDolares) : "") :
+        `<div class="sub">¿No coincide con lo que tenés de verdad?</div><div class="chips"><button class="pp" data-act="corregirPlata">${cp ? "Corregir mis pesos" : "Corregir mi plata"}</button>${cp ? `<button class="pp" data-act="abrir" data-v="platas">Corregir lo demás</button>` : ""}</div>`) + (porDia || enDolares ? crd(porDia + enDolares) : "") :
       crd(`<div class="stats"><div><div class="sub">Entró</div><b class="pos">${plata(r.ingresos)}</b></div><div><div class="sub">Gastaste</div><b class="neg">${plata(r.gastos)}</b></div>${r.ingresos ? `<div><div class="sub">Quedó</div><b>${plata(r.teQueda)}</b></div>` : ""}</div>` +
         (actual ? `<div class="sub">Esto es solo de este mes. Si me decís cuánta plata tenés, te cuento toda.</div><div class="chips"><button class="pp" data-act="abrir" data-v="plata">¿Cuánta plata tenés?</button></div>` : "") + porDia + enDolares));
     if (!r.gastos) return h + crd(`<div class="empty"><b>Sin gastos este mes</b><span>Cuando anotes, acá vas a ver en qué se te va la plata.</span></div>`);
@@ -494,15 +536,17 @@ export function crearVistas(st, hoy) {
     const opcion = (act, v, t, sub) => `<button class="srow rowb" data-act="${act}"${v ? ` data-v="${esc(v)}"` : ""} style="width:100%;text-align:left"><span class="rt"><b>${t}</b><small>${sub}</small></span><span class="chev" aria-hidden="true">›</span></button>`;
     // Corregir el número es lo menos común: queda abajo, sin fondo y con el campo a un toque. La primera vez, en cambio, es lo primero.
     const corrigiendo = !s || st.plataCorregir || !!st.plataError;
+    const hayOtras = limpiarPlatas(st.cfg.platas).items.length > 0;
     const debe = s ? enElMes(s, st.movs, hoy.slice(0, 7), st.metas, idsTarjeta()).tarjeta.debe : 0;
     // La tarjeta va debajo, aparte: no se resta de lo de arriba (sigue en tu plata hasta que la pagues).
     const filas = !s ? "" : `<div class="row f"><span>${s.implicito ? "Según lo que anotaste, tenés" : "Tenés ahora"}</span><span>${plata(ahora)}</span></div>` +
-      (apartado(s, st.metas) ? `<div class="row"><span>Guardado para tus metas</span><span>${plata(apartado(s, st.metas))}</span></div><div class="row"><span>Te queda</span><span>${plata(podesUsar(s, st.movs, st.metas))}</span></div>` : "") +
+      (apartado(s, st.metas) ? `<div class="row"><span>Guardado para tus metas</span><span>${plata(apartado(s, st.metas))}</span></div><div class="row"><span>${hayOtras ? "Pesos para usar" : "Te queda"}</span><span>${plata(podesUsar(s, st.movs, st.metas))}</span></div>` : "") +
+      (hayOtras && respaldoDe(st.cfg.platas) ? `<div class="sub">Cuando no te alcanzan los pesos, lo que falta sale de ${esc(deTus(respaldoDe(st.cfg.platas)))}.</div>` : "") +
       (debe ? `<div class="row"><span>Tarjeta por pagar</span><span>${plata(debe)}</span></div><div class="sub">${TARJETA_SIGUE}</div>` : "");
     const campo = `<div class="sub">${s ? "Poné lo que tenés de verdad y sigo desde ahí." : "Sumá los pesos que tenés en Mercado Pago, en el banco y en efectivo. Desde ahí te resto cada gasto y te sumo cada ingreso."}</div>` +
       `<div class="quick"><div class="pp${st.plataError ? " err" : ""}"><input class="field" data-act="plataMonto" value="${esc(st.plataTexto || "")}" placeholder="por ejemplo 30.000" inputmode="decimal" aria-label="Cuánta plata tenés hoy" maxlength="16"></div><button class="btn pp anotar" data-act="plataGuardar">${s && !s.implicito ? "Corregir" : "Guardar"}</button></div>` +
       (st.plataError ? `<div class="msg" role="alert">${esc(st.plataError)}</div>` : "");
-    const cuanto = crd(lbl(s ? "Tu plata" : "¿Cuánta plata tenés hoy?") + filas +
+    const cuanto = crd(lbl(s ? (hayOtras ? "Tus pesos" : "Tu plata") : hayOtras ? "¿Cuántos pesos tenés hoy?" : "¿Cuánta plata tenés hoy?") + filas +
       (corrigiendo ? campo : `<button class="plata-corregir" data-act="corregirPlata">¿No coincide con lo que tenés? Corregilo</button>`), s ? "plata-sec" : "");
     const cadaMes = fijos.map((f) => opcion("plataFijo", f.id, esc(f.nombre), plata(f.monto, f.moneda === "USD" ? { moneda: "US$ " } : {}) + " · día " + f.dia + (f.activo ? "" : " · pausado"))).join("") +
       opcion("plataFijo", "", fijos.length ? "Sumar otro que cobro todos los meses" : "¿Cobrás algo todos los meses?", "Un sueldo, una jubilación, un alquiler. Lo cargás una vez y te pregunto cuánto fue.");
@@ -694,7 +738,7 @@ export function crearVistas(st, hoy) {
       (abierto ? st.repetidos.map((x, i) => `<button class="pp repe" data-act="repetir" data-v="${i}" aria-label="Anotar de nuevo ${esc(x.detalle)}, ${plata(x.monto)}"><span>${esc(x.detalle)}</span> <b>${plata(x.monto)}</b></button>`).join("") : "") + `</div>`;
   }
 
-  return { inicio, cartelInstalar, movimientos, idsTarjeta, movsGasto, comprasTarjeta, resumen, racha, festejo, mas, cargarPlata, personalizacion, hayEjemplo, categorias, editarCat, elegirIconoCat, dibujoCat, aprendidas, hoja, nombreCat, iconoCat: iconoDe, cambioTexto, entero, nombreMedio, nombreDia, mesTexto, plata, motivosApretado, estadoDelMes,
+  return { deTus, inicio, cartelInstalar, movimientos, idsTarjeta, movsGasto, comprasTarjeta, resumen, racha, festejo, mas, cargarPlata, personalizacion, hayEjemplo, categorias, editarCat, elegirIconoCat, dibujoCat, aprendidas, hoja, nombreCat, iconoCat: iconoDe, cambioTexto, entero, nombreMedio, nombreDia, mesTexto, plata, motivosApretado, estadoDelMes,
     guia, ayuda, ayudaHoja,
     ayudas: { back, hdr, lbl, crd, chips, interruptor, preg } };
 }

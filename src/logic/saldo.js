@@ -1,5 +1,6 @@
 // Tu plata: un punto de partida que no es un ingreso, así no cuenta en Resumen ni en Análisis.
 //   saldo: { monto (centavos), ts (cuándo se cargó), fecha "AAAA-MM-DD", listo? (ya no preguntar si un gasto estaba descontado),
+//            sumado? (la parte de monto que no dijo la persona: lo que después se pasó a pesos desde otra plata; ver loQueDijo),
 //            vistas? (cuánto de lo guardado en metas ya se preguntó o se sumó), aparte? (la parte de eso que no está dentro de esta plata), mod? }
 //
 // LA ÚNICA REGLA de «Te queda». Todo lo que mueve plata (anotar, deudas, grupos, cuotas, fijos, metas, importar) termina en un
@@ -41,6 +42,13 @@ export function saldoEfectivo(saldo, movs) {
   const primero = movs.filter((m) => m.tipo === "ingreso" && !m.id.startsWith("ej_")).map((m) => m.fecha).sort()[0];
   return primero ? { monto: 0, ts: 0, fecha: primero.slice(0, 7) + "-01", implicito: true } : null;
 }
+
+// ¿Esto pasó después de que la persona cargó o corrigió su plata? Lo que la app pasó sola a pesos desde otra plata antes de ese momento
+// ya está dentro del número que escribió (ver logic/respaldo.js). No decide si un movimiento cuenta: eso es cuenta().
+export const despuesDeCargar = (saldo, t) => !!saldo && !saldo.implicito && (t || 0) > (saldo.ts || 0);
+
+// El número que la persona dijo al cargar su plata: sin lo que después se pasó a pesos desde otra plata.
+export const loQueDijo = (saldo) => saldo.monto - (saldo.sumado || 0);
 
 export function podesUsar(saldo, movs, metas) {
   return saldo ? tuPlata(saldo, movs) - apartado(saldo, metas) : null;
@@ -110,7 +118,7 @@ export function plataNueva(viejo, monto, movs, hoy, ahora = Date.now()) {
 // Sube lo que hay en pesos y nada más. Sin plata cargada, el número de ahora (el que salía de los ingresos) más esos pesos pasa a ser el
 // punto de partida. Devuelve lo mismo que plataNueva: la plata nueva y los movimientos que quedan adentro de ese número.
 export function sumarPesos(saldo, movs, metas, monto, hoy, ahora = Date.now()) {
-  if (saldo) return { saldo: { ...saldo, monto: saldo.monto + monto }, previos: [] };
+  if (saldo) return { saldo: { ...saldo, monto: saldo.monto + monto, sumado: (saldo.sumado || 0) + monto }, previos: [] };
   const r = plataNueva(null, (tuPlata(saldoEfectivo(null, movs), movs) || 0) + monto, movs, hoy, ahora), guardado = enMetas(metas);
   // Lo guardado en metas no estaba restado de ese número: sigue aparte, y no hay nada que preguntar.
   return { ...r, saldo: { ...r.saldo, listo: true, vistas: guardado, aparte: guardado } };

@@ -35,6 +35,19 @@ before(async () => {
   servidor = createServer(async (q, r) => {
     try {
       const p = decodeURIComponent(new URL(q.url, BASE).pathname);
+      // Un servidor de grupos de mentira, con las mismas reglas que el de verdad: guarda la caja cifrada de cada grupo con su versión.
+      const caja = /^\/falso\/g\/([0-9a-f]{32})$/.exec(p);
+      if (caja) {
+        const cuerpo = await new Promise((ok) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => ok(t)); });
+        const json = (estado, c) => { r.writeHead(estado, { "Content-Type": "application/json", "Cache-Control": "no-store" }); r.end(JSON.stringify(c)); };
+        const c = cajas.get(caja[1]), token = String(q.headers.authorization || "").slice(7);
+        if (c && c.token !== token) return json(403, {});
+        if (q.method === "GET") return c ? json(200, { v: c.v, datos: c.datos }) : json(404, {});
+        const b = JSON.parse(cuerpo), actual = c ? c.v : 0;
+        if (b.v !== actual) return json(409, { v: actual, datos: c?.datos ?? null });
+        cajas.set(caja[1], { token, v: actual + 1, datos: b.datos });
+        return json(200, { v: actual + 1 });
+      }
       const archivo = normalize(join(RAIZ, p.endsWith("/") ? p + "index.html" : p));
       r.writeHead(200, { "Content-Type": TIPOS[extname(archivo)] || "application/octet-stream", "Cache-Control": "no-store" });
       r.end(await readFile(archivo));
@@ -70,11 +83,18 @@ after(async () => {
 
 // Un celu nuevo, sin nada guardado.
 // precios: con una internet de mentira que contesta a cuánto están las cripto y las acciones (sin eso, todo lo de afuera está bloqueado).
+// Con eso, lo que la app le pide al servidor de grupos va al de mentira (ver arriba), y así dos celus se ven entre sí.
+const cajas = new Map();
+const GRUPOS = `(() => { const real = window.fetch; window.fetch = (u, o) => (String(u).startsWith("https://miguita-grupos.valentinoklement.workers.dev/g/") ? real("/falso" + new URL(u).pathname, o) : real(u, o)); })();`;
+// Lo que un iPhone no tiene. Safari no deja recorrer un flujo con «for await»; y los iPhone con iOS 15 tampoco traen compresor.
+const COMO_IPHONE = `delete ReadableStream.prototype[Symbol.asyncIterator]; delete ReadableStream.prototype.values;`;
+const COMO_IPHONE_VIEJO = COMO_IPHONE + `window.CompressionStream = undefined; window.DecompressionStream = undefined;`;
 const PRECIOS = `(() => { const real = window.fetch, hora = Math.floor(Date.now() / 1000), x = (c, v) => ({ totalAsk: v, totalBid: c, ask: v, bid: c, time: hora });
   const R = { "criptoya.com/api/usdt/ars/100": { belo: x(1700, 1750), binancep2p: x(1720, 1740), nexo: x(1710, 1745) }, "criptoya.com/api/btc/ars/0.01": { belo: x(80000000, 82000000) }, "data912.com/live/usa_stocks": [{ symbol: "AAPL", c: 200 }] };
   window.fetch = async (u, o) => { const k = Object.keys(R).find((y) => String(u).includes(y)); return k ? new Response(JSON.stringify(R[k])) : /criptoya|data912|binance|dolarapi|bluelytics/.test(String(u)) ? new Response("{}", { status: 404 }) : real(u, o); }; })();`;
 // ventanaDe: otro celu de estos; abre una ventana más en ese mismo aparato, con los mismos datos guardados.
-async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios = false, ventanaDe = null } = {}) {
+// grupos: con el servidor de grupos de mentira. sin: lo que a ese celu le falta (COMO_IPHONE, COMO_IPHONE_VIEJO).
+async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios = false, ventanaDe = null, grupos = false, sin = "" } = {}) {
   const browserContextId = ventanaDe?.contexto ?? (await enviar("Target.createBrowserContext")).browserContextId;
   const { targetId } = await enviar("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await enviar("Target.attachToTarget", { targetId, flatten: true });
@@ -87,7 +107,7 @@ async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios
   await s("Emulation.setDeviceMetricsOverride", { width: ancho, height: alto, deviceScaleFactor: 2, mobile: true });
   await s("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await s("Emulation.setUserAgentOverride", { userAgent: ua });
-  await s("Page.addScriptToEvaluateOnNewDocument", { source: (precios ? PRECIOS : "") + `window.__miguitaVerificar = true;${letra ? `try { localStorage.setItem("miguita-letra", ${j(letra)}); } catch {}` : ""}` });
+  await s("Page.addScriptToEvaluateOnNewDocument", { source: sin + (precios ? PRECIOS : "") + (grupos ? GRUPOS : "") + `window.__miguitaVerificar = true;${letra ? `try { localStorage.setItem("miguita-letra", ${j(letra)}); } catch {}` : ""}` });
   const ev = async (x) => {
     const r = await s("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -365,6 +385,86 @@ paso("invitado a un grupo: entiende dónde cayó y se suma", async () => {
   await c.cerrar();
 });
 
+// Arma un grupo conectado con Ana (quien lo arma) y Beto. Devuelve el código corto.
+const armarGrupo = async (c) => {
+  await c.clic(".nav [data-v=grupos]"); await c.clic("[data-act=nuevoGrupo]");
+  await c.escribir("[data-act=gcampo][data-k=nombre]", "Asado");
+  await c.escribir("[data-act=gPersona][data-i='0'][data-k=nombre]", "Ana");
+  await c.clic("[data-act=sumarFila]"); await c.escribir("[data-act=gPersona][data-i='1'][data-k=nombre]", "Beto");
+  await c.clic("[data-act=guardarG]");
+  await c.hasta(`!!document.querySelector(".code.corto")`, "que el grupo quede conectado y muestre su código");
+  return c.ev(`document.querySelector(".code.corto").innerText`);
+};
+const unirse = async (c, codigo, quien) => {
+  await c.clic(".nav [data-v=grupos]"); await c.clic("[data-act=unirme]");
+  await c.escribir("[data-act=pegado]", codigo); await c.clic("[data-act=unirCodigo]");
+  await c.ve(/¿Quién sos en este grupo\?/);
+  await c.clic(`[data-act=elegirYo][data-v="${await c.ev(`[...document.querySelectorAll("[data-act=elegirYo]")].find((x) => x.innerText.includes(${j(quien)})).dataset.v`)}"]`);
+  await c.clic("[data-act=listoQuien]");
+  await c.ve(/Conectado: todos ven lo mismo/);
+};
+// La app vuelve a juntarse con el servidor cuando vuelve internet: es lo que pasa solo al volver a la app.
+const sincronizar = async (c) => { await c.ev(`dispatchEvent(new Event("online"))`); await esperar(700); };
+
+for (const [cual, sinA, sinB] of [["en un celu común", "", ""], ["en un iPhone", COMO_IPHONE, COMO_IPHONE], ["entre un iPhone viejo, sin compresor, y un celu común", COMO_IPHONE_VIEJO, ""]])
+  paso("grupo conectado " + cual + ": armarlo, invitar, unirse con el código y ver lo que anota el otro", async () => {
+    const a = await celu({ grupos: true, sin: sinA }), b = await celu({ grupos: true, sin: sinB });
+    await a.empezar(); await b.empezar();
+    const codigo = await armarGrupo(a);
+    assert.match(codigo, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    // La pantalla de invitar: el código, el QR y la invitación para mandar.
+    await a.ve(/O que lo escaneen/i);
+    await a.hasta(`!!document.querySelector("#app .card svg")`, "que aparezca el QR");
+    await a.noVe(/No pude conectar/);
+    await entra(a, "Invitar al grupo");
+    await unirse(b, codigo, "Beto");
+    await b.ve(/Ana/);
+    // Ana anota una juntada y una compra; Beto la ve y ve cuánto le toca.
+    await a.clic("[data-act=volver]"); await a.clic("[data-act=nuevaJuntada]");
+    await a.escribir("[data-act=gcampo][data-k=nombre]", "Jueves"); await a.clic("[data-act=guardarG]");
+    await a.clic("[data-act=sumarGastoG]");
+    await a.escribir("[data-act=gcampo][data-k=t]", "Carne"); await a.escribir("[data-act=gcampo][data-k=m]", "40000"); await a.clic("[data-act=guardarG]");
+    await a.ve(/Carne/);
+    await esperar(1000); // la app sube el cambio un ratito después
+    await sincronizar(a); await sincronizar(b);
+    await b.ve(/Jueves/);
+    await b.clic("[data-act=abrirJuntada]");
+    await b.ve(/Carne/);
+    await b.ve(/Le pasás a Ana\s+\$20\.000/);
+    // Beto marca que ya le pagó; Ana lo ve.
+    await b.boton("Ya le pagué");
+    await esperar(1000);
+    await sincronizar(b); await sincronizar(a);
+    await a.hasta(`new Promise((ok) => { const r = indexedDB.open("miguita"); r.onsuccess = () => { const q = r.result.transaction("grupos").objectStore("grupos").getAll(); q.onsuccess = () => { r.result.close(); ok(q.result[0].pagos.length === 1 && q.result[0].pagos[0].m === 20000); }; }; })`, "que a Ana le llegue el pago de Beto");
+    // Unirse con el link de la invitación (#u=código) anda igual que con el código escrito.
+    const c = await celu({ grupos: true, sin: sinB || sinA });
+    await c.ir("#u=" + codigo);
+    await c.ve(/¿Quién sos en este grupo\?/);
+    await c.boton("No estoy en la lista");
+    await c.escribir("[data-act=nombreNuevo]", "Carla"); await c.clic("[data-act=listoQuien]");
+    await c.ve(/Conectado: todos ven lo mismo/);
+    await esperar(1000); await sincronizar(c); await sincronizar(a);
+    await a.clic(".nav [data-v=grupos]"); await a.clic("[data-act=abrirGrupo]");
+    await a.ve(/Carla/);
+    await c.cerrar(); await b.cerrar(); await a.cerrar();
+  });
+
+paso("usar en otro dispositivo, entre una Mac y un iPhone (Safari): se conectan y pasan los datos", async () => {
+  const mac = await celu({ grupos: true, sin: COMO_IPHONE }), iphone = await celu({ grupos: true, sin: COMO_IPHONE });
+  await mac.empezar(); await iphone.empezar();
+  await mac.anotar("super 12000"); await mac.anotar("cobré 500000");
+  await mac.clic(".nav [data-v=mas]"); await mac.clic("[data-act=abrir][data-v=dispositivos]"); await mac.clic("[data-act=crearVinculo]");
+  await mac.hasta(`!!document.querySelector(".code.corto")`, "que aparezca el código");
+  const codigo = await mac.ev(`document.querySelector(".code.corto").innerText`);
+  await iphone.clic(".nav [data-v=mas]"); await iphone.clic("[data-act=abrir][data-v=dispositivos]");
+  await iphone.escribir("[data-act=codigoVinculo]", codigo); await iphone.clic("[data-act=unirVinculo]");
+  await iphone.ve(/Conectado con tus otros/);
+  await iphone.clic(".nav [data-v=inicio]");
+  await iphone.ve(/Super/);
+  assert.equal((await iphone.guardado("movs")).length, 2);
+  await iphone.cerrar(); await mac.cerrar();
+});
+
 paso("mudanza: en la dirección vieja, con datos, ofrece llevárselos", async () => {
   const c = await celu();
   await c.empezar();
@@ -522,26 +622,25 @@ paso("platas en cripto y acciones: el total es el pan, el valor sale del precio 
   await c.clic("[data-act=plataEdGuardar]");
   await c.ve(/2 AAPL\s+\$700\.000/);
   await c.clic("[data-act=volver]");
-  // Todo junto: el pan. Los pesos, una moneda.
-  for (let i = 0; i < 4 && !/Todo junto/.test(await c.ev(`document.querySelector(".tecard").innerText`)); i++) await c.clic("[data-act=plataSig]");
-  assert.equal(await c.numero(), "$970.000");
+  // «Te queda» es todo junto, con el pan. Los pesos, una parte más.
+  assert.equal(await vistaPlata(c, "Te queda"), "$970.000");
   const esPan = () => c.ev(`/Pan franc/.test(document.querySelector(".tecard svg").getAttribute("aria-label") || "")`);
   assert.equal(await esPan(), true, "todo junto es el pan");
-  await c.clic("[data-act=plataSig]");
-  assert.equal(await c.numero(), "$100.000");
+  assert.equal(await vistaPlata(c, "Pesos"), "$100.000");
   assert.equal(await esPan(), false, "los pesos ya no son el pan");
-  // Pasar a pesos: baja de los USDT y sube lo que te queda, sin contar como ingreso.
+  // Pasar a pesos: baja de los USDT y suben los pesos, sin contar como ingreso. Lo que te queda casi no cambia: solo la diferencia entre
+  // lo que valían (40 a $1.700 son $68.000) y lo que le dieron.
   await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataEditar]");
   await c.escribir("[data-act=platCampo][data-k=mueve]", "40");
   await c.ve(/Si lo dejás vacío, uso ≈ \$68\.000/);
   await c.escribir("[data-act=platCampo][data-k=pesos]", "67.500");
   await c.clic("[data-act=plataAPesos]");
-  await c.ve(/Pasaste USDT 40 a pesos: \$67\.500\. Te queda \$167\.500/);
+  await c.ve(/Pasaste USDT 40 a pesos: \$67\.500\. Te queda \$969\.500/);
   await c.ve(/USDT 60 ·/);
   await c.clic("[data-act=deshacer]");
   await c.ve(/USDT 100 ·/);
   await c.clic("[data-act=volver]");
-  assert.equal(await c.numero(), "$100.000", "deshacer devuelve las dos cosas");
+  assert.equal(await vistaPlata(c, "Pesos"), "$100.000", "deshacer devuelve las dos cosas");
   // Sumar: la app hace la cuenta.
   await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataEditar]");
   await c.escribir("[data-act=platCampo][data-k=mueve]", "25"); await c.clic("[data-act=plataSumar]");
@@ -552,7 +651,7 @@ paso("platas en cripto y acciones: el total es el pan, el valor sale del precio 
   await c.ve(/Sumar o pasar a pesos/i);
   assert.deepEqual(await c.ev(`[...document.querySelectorAll("[data-act=platCampo][data-k=mueve], [data-act=platCampo][data-k=pesos]")].map((e) => e.value)`), ["25", "41.250"], "a 1650 cada uno");
   await c.clic("[data-act=plataAPesos]");
-  await c.ve(/Pasaste USDT 25 a pesos: \$41\.250\. Te queda \$141\.250/);
+  await c.ve(/Pasaste USDT 25 a pesos: \$41\.250\. Te queda \$1\.011\.250/);
   // Con un gasto en la misma frase, ese queda escrito en Inicio.
   await c.anotar("cambié 10 usdt a pesos y gasté 2000 en kiosco");
   await c.ve(/Sumar o pasar a pesos/i);
@@ -561,6 +660,206 @@ paso("platas en cripto y acciones: el total es el pan, el valor sale del precio 
   // Un gasto en USDT se anota en dólares, no en pesos.
   await c.anotar("10 usdt spotify");
   await c.ve(/Spotify[\s\S]*US\$ 10[\s\S]*−\$17\.500/);
+  await c.cerrar();
+});
+
+// Va pasando por las platas de la tarjeta de Inicio hasta la que se pide («Te queda», «Pesos», «USDT») y devuelve su número.
+const vistaPlata = async (c, titulo) => {
+  for (let i = 0; i < 6; i++) {
+    if (await c.ev(`document.querySelector(".tecard .sub")?.innerText === ${j(titulo)}`)) return c.numero();
+    await c.clic("[data-act=plataSig]"); await esperar(60);
+  }
+  assert.fail("No encontré «" + titulo + "» en la tarjeta: " + await c.ev(`document.querySelector(".tecard").innerText`));
+};
+// El dólar de Belo: $1.750, y $1.700 si vendés (ver PRECIOS). Con eso se anota lo que está en dólares.
+const dolarDeBelo = async (c) => {
+  await c.clic(".nav [data-v=mas]"); await c.clic("[data-act=abrir][data-v=dolar]"); await c.clic("[data-act=dolarTipo][data-v=cripto]");
+  await c.ev(`(() => { const e = document.querySelector("[data-act=dolarApp]"); e.value = "belo"; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await c.ve(/Si vendés, te da\s+\$1\.700/);
+  await c.clic(".nav [data-v=inicio]");
+};
+const sumarUsdt = async (c, cuantos) => {
+  await c.clic("[data-act=abrir][data-v=platas]"); await c.boton("+ USDT");
+  await c.escribir("[data-act=platCampo][data-k=monto]", String(cuantos));
+  await c.clic("[data-act=plataEdGuardar]");
+  await c.ve(new RegExp("USDT " + cuantos + " · ≈ "));
+  await c.clic("[data-act=volver]");
+};
+
+paso("plata en USDT: se gasta primero de los pesos y lo que falta sale solo de los USDT, al precio del día", async () => {
+  const c = await celu({ precios: true });
+  await c.empezar();
+  await cargarPlata(c, 100000);
+  await dolarDeBelo(c);
+  await sumarUsdt(c, 250);
+  // Se pregunta una vez. Hasta que conteste, todo sigue como antes.
+  await c.ve(/¿Lo que gastás sale de tus USDT\?/);
+  await entra(c, "la pregunta de los USDT");
+  await c.clic("[data-act=respaldoSi]");
+  await esperaAviso(c, /cuando no te alcancen los pesos, lo que falta sale de tus USDT/);
+  await c.noVe(/¿Lo que gastás sale de/);
+  // Un solo «Te queda», con el pan: los pesos y los USDT juntos. Los pesos son una parte más, con su nombre.
+  assert.equal(await vistaPlata(c, "Te queda"), "$525.000");
+  assert.equal(await c.ev(`/Pan franc/.test(document.querySelector(".tecard svg").getAttribute("aria-label") || "")`), true, "el pan es de «Te queda»");
+  assert.equal(await vistaPlata(c, "Pesos"), "$100.000");
+  await c.ve(/Cuando no alcanzan, sale de tus USDT/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  // Mientras hay pesos, se gastan los pesos.
+  await c.anotar("super 60000");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  assert.equal(await vistaPlata(c, "Pesos"), "$40.000");
+  assert.equal(await vistaPlata(c, "Te queda"), "$465.000");
+  // Cuando no alcanzan, lo que falta sale de los USDT: 17.000 a $1.700 son 10.
+  await c.anotar("nafta 57000");
+  await esperaAviso(c, /Anotado: Nafta \$57\.000\. Salieron USDT 10/);
+  assert.equal(await vistaPlata(c, "Te queda"), "$408.000", "baja justo lo gastado");
+  await c.ve(/Gastaste \$117\.000 de \$525\.000 · ≈\sUS\$\s233/);
+  assert.equal(await vistaPlata(c, "Pesos"), "$0");
+  await c.ve(/Lo que gastás sale de tus USDT/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 240");
+  await entra(c, "los USDT en Inicio");
+  // La pregunta del día en que se cargó la plata habla de lo que dijo la persona, no de lo que se pasó después.
+  await c.ve(/cuando me dijiste que tenías \$100\.000/);
+  // Deshacer deja todo como estaba: el gasto, los pesos y los USDT.
+  await c.clic("[data-act=deshacer]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  assert.equal(await vistaPlata(c, "Pesos"), "$40.000");
+  // Agrandar un gasto saca solo la diferencia; borrarlo devuelve todo lo que había salido por él; y deshacer el borrado lo vuelve a sacar.
+  await c.anotar("nafta 57000");
+  await c.clic("[data-act=editar]"); await c.teclas("74000"); await c.clic("[data-act=guardar]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 230");
+  assert.equal(await vistaPlata(c, "Te queda"), "$391.000");
+  await c.clic("[data-act=editar]"); await c.clic("[data-act=borrarMov]"); await c.clic("[data-act=borrarMov]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  assert.equal(await vistaPlata(c, "Pesos"), "$40.000");
+  await c.clic("[data-act=deshacer]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 230");
+  assert.equal(await vistaPlata(c, "Pesos"), "$0");
+  // Lo que se cobra en dólares entra a los USDT, no a los pesos.
+  await c.anotar("cobré 100 usd");
+  await esperaAviso(c, /Entraron USDT 100/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 330");
+  assert.equal(await vistaPlata(c, "Pesos"), "$0");
+  assert.equal(await vistaPlata(c, "Te queda"), "$561.000");
+  // Lo que entra en pesos queda en pesos, y es lo primero que se gasta después.
+  await c.anotar("me regalaron 20000");
+  assert.equal(await vistaPlata(c, "Pesos"), "$20.000");
+  await c.anotar("kiosco 5000");
+  assert.equal(await vistaPlata(c, "Pesos"), "$15.000");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 330");
+  // «Ya lo había pagado»: un gasto que pasa a ser de antes devuelve lo que había salido por él.
+  await c.anotar("farmacia 32000");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 320");
+  await c.clic("[data-act=saldoYa]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 330");
+  assert.equal(await vistaPlata(c, "Pesos"), "$15.000");
+  // Todo queda guardado, y el detalle de Resumen da el mismo número que Inicio.
+  await esperar(250);
+  await c.ir();
+  assert.equal(await vistaPlata(c, "Te queda"), "$576.000");
+  await c.clic(".ver-res");
+  await c.ve(/De dónde sale lo que te queda/i);
+  await c.ve(/Te queda\s+\$576\.000\s+Pesos\s+\$15\.000\s+USDT 330\s+\$561\.000/);
+  await entra(c, "Resumen con las partes");
+  await c.clic("[data-act=volver]");
+  await c.clic("[data-act=abrir][data-v=platas]");
+  await c.ve(/de acá sale lo que gastás cuando no alcanzan los pesos/);
+  await entra(c, "Mis platas");
+  const movs = await c.guardado("movs"), nafta = movs.find((m) => m.detalle === "Nafta"), cobro = movs.find((m) => m.tipo === "ingreso" && m.usd);
+  assert.equal(nafta.cub.p, 3400000, "el gasto lleva anotado cuánto se pasó por él");
+  assert.ok(Math.abs(nafta.cub.n - 2000) < 1e-6, "y cuántos USDT fueron");
+  assert.equal(cobro.previo, true); assert.equal(cobro.aPlata.n, 10000);
+  await c.cerrar();
+});
+
+paso("plata en USDT: quien dice que no sigue como antes, y lo prende cuando quiere desde esa plata", async () => {
+  const c = await celu({ ancho: 320, alto: 640, letra: "enorme", precios: true });
+  await c.empezar();
+  await cargarPlata(c, 10000);
+  await dolarDeBelo(c);
+  await sumarUsdt(c, 100);
+  await c.ve(/¿Lo que gastás sale de tus USDT\?/);
+  await entra(c, "la pregunta, con letra muy grande");
+  await c.clic("[data-act=respaldoNo]");
+  await c.noVe(/¿Lo que gastás sale de/);
+  await c.anotar("super 27000");
+  assert.equal(await vistaPlata(c, "Pesos"), "−$17.000", "sin elegir la plata, los pesos quedan abajo");
+  await c.ve(/Gastaste más pesos de los que tenías/);
+  await entra(c, "los pesos abajo");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 100");
+  assert.equal(await vistaPlata(c, "Te queda"), "$153.000");
+  await entra(c, "Te queda");
+  await esperar(250);
+  await c.ir();
+  await c.noVe(/¿Lo que gastás sale de/);
+  // Desde la plata: al prenderlo, lo que faltaba sale de ahí en el momento.
+  await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataEditar]");
+  await c.ve(/Gastar de acá/);
+  await entra(c, "la plata, con el interruptor");
+  await c.clic("[data-act=plataRespaldo]");
+  await c.hasta(`document.querySelector("[data-act=plataRespaldo]").getAttribute("aria-checked") === "true" || document.querySelector("[data-act=plataRespaldo]").getAttribute("aria-pressed") === "true"`, "que quede prendido");
+  await c.clic(".nav [data-v=inicio]");
+  assert.equal(await vistaPlata(c, "Pesos"), "$0");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 90");
+  assert.equal(await vistaPlata(c, "Te queda"), "$153.000", "el total no cambia por pasar de un lado al otro");
+  // Apagarlo no deshace lo que ya se pasó.
+  await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataEditar]"); await c.clic("[data-act=plataRespaldo]");
+  await c.clic(".nav [data-v=inicio]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 90");
+  await c.noVe(/¿Lo que gastás sale de/);
+  await c.cerrar();
+});
+
+paso("plata en USDT: lo guardado en metas en dólares no se cuenta, y guardar o sacar mueve los USDT", async () => {
+  const c = await celu({ precios: true });
+  await c.empezar();
+  await cargarPlata(c, 50000);
+  await dolarDeBelo(c);
+  await sumarUsdt(c, 450);
+  // Ya tenía US$ 200 guardados en una meta.
+  await c.clic(".nav [data-v=plan]"); await c.clic("[data-act=planTab][data-v=metas]"); await c.boton("+ Nueva meta");
+  await c.escribir("[data-act=campo][data-k=nombre]", "Ahorros"); await c.clic("[data-act=formSel][data-k=moneda][data-v=USD]"); await c.escribir("[data-act=campo][data-k=ahorrado]", "200");
+  await c.clic("[data-act=guardarPlan]"); await c.ve(/US\$ 200 guardados/);
+  await c.clic(".nav [data-v=inicio]");
+  await c.clic("[data-act=respaldoSi]");
+  // Se pregunta una vez si eso está dentro de los USDT que cargó.
+  await c.ve(/¿Lo que guardaste en metas en dólares está dentro de tus USDT\?/);
+  await c.ve(/Son US\$ 200, y cargaste que tenés USDT 450/);
+  await entra(c, "la pregunta de las metas");
+  await c.clic("[data-act=metasUsdAdentro]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250", "lo guardado no se puede usar");
+  await c.clic("[data-act=deshacer]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 450");
+  await c.clic("[data-act=metasUsdAdentro]");
+  await c.noVe(/¿Lo que guardaste en metas en dólares/);
+  assert.equal(await vistaPlata(c, "Te queda"), "$475.000", "50 mil en pesos y 250 USDT: lo guardado no entra");
+  // Guardar más saca de los USDT; sacar lo devuelve, salvo que ya se haya gastado.
+  await c.clic(".nav [data-v=plan]"); await c.clic("[data-act=planTab][data-v=metas]");
+  await c.boton("+ Sumar plata"); await c.escribir("[data-act=campo][data-k=monto]", "50"); await c.clic("[data-act=guardarPlan]");
+  await esperaAviso(c, /Sumaste US\$ 50 a Ahorros\. Ahora tenés US\$ 250\. Te queda \$390\.000/);
+  await c.clic("[data-act=deshacer]"); await c.ve(/US\$ 200 guardados/);
+  await c.boton("+ Sumar plata"); await c.escribir("[data-act=campo][data-k=monto]", "50"); await c.clic("[data-act=guardarPlan]");
+  await c.boton("Sacar"); await c.escribir("[data-act=campo][data-k=monto]", "30"); await c.clic("[data-act=guardarPlan]");
+  await esperaAviso(c, /Sacaste US\$ 30 de Ahorros\. Te queda \$441\.000/);
+  await c.boton("Sacar"); await c.escribir("[data-act=campo][data-k=monto]", "20"); await c.clic("[data-act=formSwitch][data-v=gasto]"); await c.clic("[data-act=guardarPlan]");
+  await esperaAviso(c, /Lo que te queda no cambia/);
+  await c.clic(".nav [data-v=inicio]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 230");
+  // Corregir a mano lo guardado pregunta solo por la diferencia.
+  await c.clic(".nav [data-v=plan]"); await c.clic("[data-act=planTab][data-v=metas]");
+  await c.clic("[data-act=editarPlan]"); await c.boton("¿El número está mal?"); await c.escribir("[data-act=campo][data-k=ahorrado]", "300"); await c.clic("[data-act=guardarPlan]");
+  await c.clic(".nav [data-v=inicio]");
+  await c.ve(/Son US\$ 100, y cargaste que tenés USDT 230/);
+  await c.clic("[data-act=metasUsdAparte]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 230");
+  // Apagar y volver a prender no pregunta de nuevo.
+  await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataEditar]"); await c.clic("[data-act=plataRespaldo]"); await c.clic("[data-act=plataRespaldo]");
+  await c.clic(".nav [data-v=inicio]");
+  await c.noVe(/¿Lo que guardaste en metas en dólares/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 230");
+  // En Resumen se dice que eso va aparte.
+  await vistaPlata(c, "Te queda"); await c.clic(".ver-res");
+  await c.ve(/Lo que guardaste en metas en dólares \(US\$ 300\) va aparte/);
   await c.cerrar();
 });
 

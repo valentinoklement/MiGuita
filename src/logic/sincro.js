@@ -1,7 +1,8 @@
 // Grupos conectados: todos ven lo mismo al instante a través del servidor de grupos.
 // El código corto (12 letras y números) es la única llave: de él salen la dirección del grupo en el servidor,
 // el permiso para leer/guardar y la clave de cifrado. El servidor guarda solo una caja cifrada que no puede abrir.
-import { limpiar, fusionar, b64, unb64, transformar } from "./grupos.js";
+import { limpiar, fusionar, b64, unb64 } from "./grupos.js";
+import { comprimir, descomprimir } from "./comprimir.js";
 
 // Una clave pública en base64url, como la pide el navegador para suscribirse a los avisos.
 export const unb64Claves = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(t.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
@@ -40,7 +41,7 @@ export async function derivar(codigo, sal = "MiGuita-grupo-v1") {
 export const cerrar = (g, clave) => cerrarObjeto(limpiar(g), clave);
 export async function cerrarObjeto(obj, clave) {
   const u8 = new TextEncoder().encode(JSON.stringify(obj));
-  const z = await transformar(u8, new CompressionStream("deflate-raw"), Infinity);
+  const z = await comprimir(u8);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const c = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, clave, z));
   const out = new Uint8Array(12 + c.length); out.set(iv); out.set(c, 12);
@@ -49,7 +50,7 @@ export async function cerrarObjeto(obj, clave) {
 export async function abrirObjeto(datos, clave, max = MAX_DESCOMPRIMIDO) {
   const u8 = unb64(datos);
   const z = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u8.slice(0, 12) }, clave, u8.slice(12)));
-  return JSON.parse(new TextDecoder().decode(await transformar(z, new DecompressionStream("deflate-raw"), max)));
+  return JSON.parse(new TextDecoder().decode(await descomprimir(z, max)));
 }
 export async function abrir(datos, clave) {
   const g = limpiar(await abrirObjeto(datos, clave));

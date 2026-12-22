@@ -93,4 +93,22 @@ test("ningún nombre ajeno se dibuja como HTML", async () => {
     st.plataEd = { id: x.id, tipo: x.tipo, nombre: X, moneda: X, monto: X, error: X, errorMueve: X, donde: X, mercado: X, cosas: [{ t: X, n: X }, { t: X, n: X }], mueve: "1", pesos: X };
     limpio("editar una plata", VPL.plataEd());
   }
+  // Sin elegir de cuál sale lo que se gasta, Inicio lo pregunta nombrando esa plata; elegida, pregunta por lo guardado en metas en dólares,
+  // y su nombre aparece en la tarjeta, en Resumen, en «Mi plata» y en Mis platas.
+  st.cfg.precios = { "c|usdt|": { v: 100000, m: "ARS", de: X, f: hoy, t: 1 } };
+  st.cfg.vistaPlata = "pesos";
+  assert.ok(V.inicio().includes("data-act=\"respaldoSi\""), "pregunta de cuál sale");
+  limpio("la pregunta de la plata de respaldo", V.inicio());
+  st.cfg.platas = { ...st.cfg.platas, respaldo: X, porPreguntar: 50000, metasVistas: true };
+  st.metas.push({ id: "mu", nombre: X, icono: X, moneda: "USD", objetivo: 0, ahorrado: 50000, ts: 1 });
+  for (const id of ["total", "pesos", X]) { st.cfg.vistaPlata = id; limpio("inicio con plata de respaldo", V.inicio()); }
+  assert.ok(V.inicio().includes("data-act=\"metasUsdAdentro\""), "pregunta por lo guardado en metas en dólares");
+  assert.ok(!V.inicio().includes("data-act=\"respaldoSi\""), "y ya no pregunta de cuál sale");
+  limpio("resumen con las partes", V.resumen());
+  assert.ok(V.resumen().includes("row parte"), "Resumen muestra las partes de lo que te queda");
+  limpio("mi plata con respaldo", V.cargarPlata());
+  limpio("mis platas con respaldo", VPL.platas());
+  st.plataEd = { id: X, tipo: "usdt", nombre: X, moneda: "USD", monto: X, error: "", donde: X, mercado: X, cosas: [{ t: "", n: "" }], mueve: "", pesos: "" };
+  limpio("la plata de respaldo", VPL.plataEd());
+  assert.ok(VPL.plataEd().includes("data-act=\"plataRespaldo\""), "y se puede apagar desde ahí");
 });

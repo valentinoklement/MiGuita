@@ -15,6 +15,7 @@
 //   se hacen en centavos enteros con centavos().
 // - x:true es una lápida: el registro está borrado, pero viaja para que el borrado llegue a todos.
 // - yo (quién soy en este celu) y loc (lo que pago y me pagan en el grupo mueve mi plata) son de cada persona y nunca viajan al grupo.
+import { comprimir, descomprimir } from "./comprimir.js";
 
 const num = (v) => { const n = +v; return isFinite(n) ? n : 0; };
 export const centavos = (n) => Math.round(num(n) * 100);
@@ -245,20 +246,13 @@ export const unb64 = (t) => { t = t.replace(/-/g, "+").replace(/_/g, "/"); while
 const TABLA_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 export function crc32(u8) { let c = 0xFFFFFFFF; for (const b of u8) c = TABLA_CRC[(c ^ b) & 0xFF] ^ (c >>> 8); return ((c ^ 0xFFFFFFFF) >>> 0).toString(16).padStart(8, "0"); }
 
-export async function transformar(u8, flujo, limite) {
-  const s = new Blob([u8]).stream().pipeThrough(flujo);
-  const partes = []; let total = 0;
-  for await (const p of s) { total += p.length; if (total > limite) throw new Error("demasiado grande"); partes.push(p); }
-  const out = new Uint8Array(total); let o = 0; for (const p of partes) { out.set(p, o); o += p.length; }
-  return out;
-}
-
+// Comprimir y descomprimir están en comprimir.js (con lo que hace falta para que ande en un iPhone).
 export async function codificar(g) {
   const c = limpiar(g);
   const u8 = new TextEncoder().encode(JSON.stringify(c));
+  // Sin compresor en el navegador, el código va sin comprimir (G1): lo lee cualquier versión de la app, también las más viejas.
   if (typeof CompressionStream === "undefined") return "G1:" + b64(u8);
-  const z = await transformar(u8, new CompressionStream("deflate-raw"), Infinity);
-  return "G3:" + b64(z) + "." + crc32(u8);
+  return "G3:" + b64(await comprimir(u8)) + "." + crc32(u8);
 }
 
 // Acepta el código con texto alrededor (por ejemplo, un mensaje de WhatsApp entero). Lanza Error si no sirve.
@@ -268,7 +262,7 @@ export async function decodificar(texto) {
   const m = /G([123]):([A-Za-z0-9_-]+)(?:\.([0-9a-f]{8}))?/.exec(t);
   if (!m) throw new Error("sin código");
   let u8 = unb64(m[2]);
-  if (m[1] !== "1") u8 = await transformar(u8, new DecompressionStream("deflate-raw"), MAX_DESCOMPRIMIDO);
+  if (m[1] !== "1") u8 = await descomprimir(u8, MAX_DESCOMPRIMIDO);
   if (m[1] === "3" && crc32(u8) !== m[3]) throw new Error("código roto");
   const g = limpiar(JSON.parse(new TextDecoder().decode(u8)));
   if (!g) throw new Error("código inválido");

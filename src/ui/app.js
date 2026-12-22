@@ -9,7 +9,8 @@ import { idsDeTarjeta, esPagoDeTarjeta, porPagar, sinCubrir, comprasPosibles, pa
 import { infoRacha, salvavidasPara, regaloPara, festejoDeHoy } from "../logic/racha.js";
 import { EN_PRUEBA, mandarComentario } from "../logic/buzon.js";
 import { correrFijos, mesDeInicio, infoMeta, moverMeta, restante, movimientoDeFijo, movimientoDePago, mesPendiente, fechaAlConfirmar, posponer, conMesCerrado, DIAS_PARA_VOLVER_A_PREGUNTAR, estadoPresupuestos } from "../logic/plan.js";
-import { limpiar as limpiarPlatas, TIPOS_PLATA, CON_APP, CON_COSAS, clavesDe, enPesos as plataEnPesos, etiquetaDe, siguienteVista, moverVista, alternarVista, colorLibre } from "../logic/platas.js";
+import { limpiar as limpiarPlatas, TIPOS_PLATA, CON_APP, CON_COSAS, clavesDe, enPesos as plataEnPesos, etiquetaDe, siguienteVista, moverVista, alternarVista, colorLibre, quedaCon } from "../logic/platas.js";
+import { acomodar, cubrir, elegir, responderMetas, metaCorregida, porMeta, partida, entraAPlata } from "../logic/respaldo.js";
 import { buscarPrecios, juntarPrecios, soloUsados, vencidos, appValida, leerTicker, leerCantidad, textoCantidad } from "../logic/precios.js";
 import { correrCuotas, movsDeCompra, MAX_CUOTAS, primeraCuota } from "../logic/cuotas.js";
 import { abrirBase } from "../data/db.js";
@@ -160,12 +161,15 @@ const nuevoId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b)
 function guardarMov(mov) {
   marcarTarjeta(mov);
   const i = st.movs.findIndex((x) => x.id === mov.id);
+  acomodarRespaldo(i >= 0 ? st.movs[i] : null, mov);
   if (i >= 0) st.movs[i] = mov; else st.movs.push(mov);
   base.poner("movs", mov);
   programarVinculo();
   programarAvisos();
 }
 function quitarMov(id) {
+  const antes = st.movs.find((x) => x.id === id);
+  if (antes) acomodarRespaldo(antes, null);
   st.movs = st.movs.filter((x) => x.id !== id);
   base.quitar("movs", id);
   programarVinculo();
@@ -223,9 +227,62 @@ function marcarTarjeta(mov) {
 }
 
 
+/* ---------- la plata de respaldo ---------- */
+// Quien tiene su plata en dólares o USDT elige de cuál sale cuando los pesos no alcanzan, y la app hace esa cuenta sola (ver logic/respaldo.js).
+// Todo lo que guarda o borra un movimiento en este dispositivo pasa por las dos funciones de arriba, y de ahí por acá. Lo que llega de
+// otro dispositivo no: ya viene acomodado.
+const estadoRespaldo = () => ({ saldo: st.cfg.saldo, platas: st.cfg.platas, movs: st.movs, metas: st.metas, dolar: dolarHoy(), precios: st.cfg.precios || {}, hoy });
+// Lo que la app acomoda sola durante un toque (lo que sale de esa plata, lo que vuelve) se deshace con «Deshacer», junto con lo demás:
+// la foto es de cómo estaban los pesos y las platas al empezar ese toque. salio: lo que salió de la plata en este toque, para contarlo.
+// sinAcomodar: mientras se deshace algo o la persona corrige sus pesos a mano no se hace la cuenta movimiento por movimiento: al deshacer
+// se repone todo junto como estaba (la foto), y el número que la persona escribe ya tiene adentro lo que se había pasado.
+let foto = null, salio = null, sinAcomodar = false;
+const sinTocarLaPlata = (hacer) => { sinAcomodar = true; try { return hacer(); } finally { sinAcomodar = false; } };
+function fotoAbierta() {
+  if (!foto?.abierta) { const f = (foto = { saldo: st.cfg.saldo, platas: st.cfg.platas, tocado: false, abierta: true }); setTimeout(() => { f.abierta = false; }, 0); }
+  return foto;
+}
+for (const ev of ["click", "submit", "keydown", "change"]) document.addEventListener(ev, () => { if (foto) foto.abierta = false; salio = null; fotoAbierta(); }, true);
+function volverALaFoto(f) {
+  if (f.saldo !== st.cfg.saldo) { if (f.saldo) ponerSaldo(f.saldo); else quitarConfig("saldo"); }
+  if (f.platas && f.platas !== st.cfg.platas) ponerPlatas(f.platas);
+}
+function aplicarRespaldo(r) {
+  const cambioSaldo = r.saldo !== st.cfg.saldo, cambioPlatas = r.platas !== st.cfg.platas;
+  if (!cambioSaldo && !cambioPlatas) return;
+  fotoAbierta().tocado = true;
+  if (cambioSaldo) ponerSaldo(r.saldo);
+  if (cambioPlatas) ponerPlatas(r.platas);
+  if (r.salio) salio = salio?.id === r.salio.id ? { id: salio.id, n: salio.n + r.salio.n, p: salio.p + r.salio.p } : r.salio;
+}
+function acomodarRespaldo(antes, mov) {
+  if (sinAcomodar || (!antes?.cub && !antes?.aPlata && !limpiarPlatas(st.cfg.platas).respaldo)) return;
+  aplicarRespaldo(acomodar(estadoRespaldo(), antes, mov));
+}
+// Lo que no viene de anotar algo: que llegue el precio que faltaba, que la persona elija la plata, que cambie una meta, lo que llega de otro
+// dispositivo. Se mira antes de dibujar: con una plata elegida, los pesos nunca quedan abajo mientras en ella haya de dónde sacar.
+function respaldoAlDia() {
+  if (!limpiarPlatas(st.cfg.platas).respaldo) return;
+  if (!st.cfg.saldo) {
+    // La cuenta necesita un punto de partida en pesos: si nunca se cargó, es el número de ahora (o cero).
+    const r = partida(st.movs, st.metas, hoy);
+    fotoAbierta().tocado = true;
+    sinTocarLaPlata(() => { r.previos.forEach((m) => guardarMov({ ...m, previo: true, mod: Date.now() })); ponerSaldo(r.saldo); });
+  }
+  const r = cubrir(estadoRespaldo());
+  if (r) aplicarRespaldo({ saldo: r.saldo, platas: r.platas });
+}
+// Para el cartelito: lo que salió de la plata por lo que se acaba de anotar, o lo que entró a ella.
+function deLaPlata(mov) {
+  const $ = (id, n) => { const x = limpiarPlatas(st.cfg.platas).items.find((y) => y.id === id); return x ? formatear(n, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar }) : ""; };
+  const entro = mov?.aPlata && $(mov.aPlata.id, mov.aPlata.n), sale = salio && $(salio.id, salio.n);
+  return entro ? "Entraron " + entro : sale ? "Salieron " + sale : "";
+}
+
 /* ---------- qué pasó con «Te queda» ---------- */
-// Lo que te queda ahora, o null si todavía no hay un número (ni plata cargada ni ingresos).
-const teQueda = () => podesUsar(saldoEfectivo(st.cfg.saldo, st.movs), st.movs, st.metas);
+// Lo que te queda ahora, o null si todavía no hay un número (ni plata cargada ni ingresos). Con otra plata a la vista además de los pesos,
+// es todo junto: el mismo número que el pan de Inicio (quedaCon, en platas.js).
+const teQueda = () => quedaCon(st.cfg.platas, podesUsar(saldoEfectivo(st.cfg.saldo, st.movs), st.movs, st.metas), dolarHoy(), st.cfg.precios || {});
 // Después de algo que mueve plata, lo que hay que decirle a la persona: cuánto le queda ahora, o por qué no cambió.
 // Así nunca queda la duda de si se restó o no. antes: teQueda() de antes de hacerlo. movs: lo que se anotó, por si algo no cuenta.
 function efecto(antes, movs = []) {
@@ -239,13 +296,14 @@ const unir = (texto, extra) => (!extra ? texto : texto + (/[.!?]$/.test(texto) ?
 
 function mostrarAviso(texto, deshacer) {
   clearTimeout(timerAviso);
-  st.aviso = { texto, deshacer };
+  st.aviso = { texto, deshacer, foto: foto?.abierta ? foto : null };
   timerAviso = setTimeout(() => { st.aviso = null; dibujar(); }, deshacer ? 6000 : 4500);
 }
 
 // Recién cargada tu plata, lo que se anota ese día puede ser de antes: se pregunta, para no restarlo dos veces.
 function preguntarSaldo(movs) {
-  const ids = movs.filter((m) => hayQuePreguntar(st.cfg.saldo, m, hoy)).map((m) => m.id);
+  // Lo cobrado en dólares que entra a la plata de respaldo no toca los pesos: no hay nada que preguntar.
+  const ids = movs.filter((m) => !m.aPlata && !entraAPlata(st.cfg.platas, m) && hayQuePreguntar(st.cfg.saldo, m, hoy)).map((m) => m.id);
   if (ids.length && st.guiaPaso === null) st.dudaSaldo = { ids };
 }
 
@@ -275,7 +333,7 @@ function anotar(mov, anterior) {
   st.mes = mov.fecha.slice(0, 7);
   // En Inicio el número está a la vista: solo se aclara cuando no cambió. En cualquier otra pantalla se dice cómo quedó.
   const ef = efecto(queda0, [mov]);
-  const texto = unir((anterior ? "Cambiado: " : "Anotado: ") + (mov.detalle || V.nombreCat(mov.categoria)) + " " + V.plata(mov.monto), enInicio && teQueda() !== queda0 ? "" : ef);
+  const texto = unir(unir((anterior ? "Cambiado: " : "Anotado: ") + (mov.detalle || V.nombreCat(mov.categoria)) + " " + V.plata(mov.monto), enInicio && teQueda() !== queda0 ? "" : ef), deLaPlata(anterior ? null : mov));
   mostrarAviso(texto, () => (anterior ? guardarMov(anterior) : quitarMov(mov.id)));
   revisarFestejo(antes);
   avisarPresupuesto();
@@ -376,10 +434,9 @@ function tarjetaElegida(id, nombreNuevo) {
 // Guarda cuánta plata tiene la persona y vuelve a donde estaba, para ver cómo quedó el número.
 // previos: lo ya anotado que con ese número queda adentro (ver plataNueva en saldo.js).
 function fijarPlata(saldo, previos = []) {
-  previos.forEach((m) => guardarMov({ ...m, previo: true, mod: Date.now() }));
-  ponerSaldo(saldo);
+  sinTocarLaPlata(() => { previos.forEach((m) => guardarMov({ ...m, previo: true, mod: Date.now() })); ponerSaldo(saldo); });
   st.plataTexto = ""; st.plataError = ""; st.dudaSaldo = null; st.dudaPlata = null;
-  const q = podesUsar(saldo, st.movs, st.metas);
+  const q = teQueda();
   mostrarAviso("Listo. " + (q < 0 ? "Estás abajo " : "Te queda ") + V.plata(Math.abs(q)));
   return volver();
 }
@@ -429,21 +486,25 @@ function guardarForm() {
     } else if (tipo === "meta") {
       if (!v.nombre.trim()) throw "Poné para qué ahorrás.";
       const antes = st.metas.find((x) => x.id === id);
-      const queda0 = teQueda(), saldoAntes = st.cfg.saldo, suma = antes && (v.sumar || "").trim() ? monto("sumar", "lo que sumás") : 0;
+      const queda0 = teQueda(), saldoAntes = st.cfg.saldo, platasAntes = st.cfg.platas, suma = antes && (v.sumar || "").trim() ? monto("sumar", "lo que sumás") : 0;
       // El objetivo es opcional: vacío (o 0) es una meta para ir guardando, como «Ahorros»; sin objetivo la fecha no tiene sentido.
       const objetivo = monto("objetivo", "el objetivo", { cero: true });
       const m = { ...antes, id: id || nuevoId(), nombre: v.nombre.trim(), icono: v.icono, moneda: v.moneda, objetivo, ahorrado: monto("ahorrado", "lo ahorrado", { cero: true }), fecha: objetivo ? v.fecha || "" : "", ts: antes?.ts || Date.now() };
       ponerItem("metas", m);
+      // En dólares, con una plata de respaldo: si cambió «ya guardado» sin decir de dónde salió, se pregunta si está dentro de esa plata.
+      const corregida = m.moneda === "USD" && !m.id.startsWith("ej_") && metaCorregida(st.cfg.platas, m.ahorrado - (antes?.moneda === "USD" ? antes.ahorrado : 0));
+      if (corregida) ponerPlatas(corregida);
       // «¿Cuánto le sumás?» es lo mismo que el botón Sumar plata: la misma cuenta (sumarAMeta), hecha sobre lo que quedó guardado.
       if (suma) {
-        const r = sumarAMeta(st.cfg.saldo, st.metas.find((x) => x.id === m.id), suma);
+        const r = sumarAMeta(st.cfg.saldo, st.metas.find((x) => x.id === m.id), suma), saleDePlata = porMeta(st.cfg.platas, r.meta, -suma, hoy);
         ponerItem("metas", r.meta);
         if (r.saldo !== st.cfg.saldo) ponerSaldo(r.saldo);
+        if (saleDePlata) ponerPlatas(saleDePlata);
         if (infoMeta(r.meta, hoy).cumplida && !infoMeta(antes, hoy).cumplida) st.metaOk = r.meta;
       }
       const $ = (n) => V.plata(n, { moneda: m.moneda === "USD" ? "US$ " : "$" });
       mostrarAviso(unir(suma ? "Sumaste " + $(suma) + " a " + m.nombre + ". Ahora tenés " + $(m.ahorrado + suma) : (antes ? "Guardada: " : "Nueva meta: ") + m.nombre, efecto(queda0)),
-        () => { deshacerItem("metas", antes, m)(); if (saldoAntes && saldoAntes !== st.cfg.saldo) ponerSaldo(saldoAntes); });
+        () => { deshacerItem("metas", antes, m)(); if (saldoAntes && saldoAntes !== st.cfg.saldo) ponerSaldo(saldoAntes); if (platasAntes && platasAntes !== st.cfg.platas) ponerPlatas(platasAntes); });
     } else if (tipo === "deuda") {
       if (!v.quien.trim() && !v.concepto.trim()) throw "Poné quién o por qué.";
       const antes = st.deudas.find((x) => x.id === id);
@@ -490,15 +551,17 @@ function guardarForm() {
       ponerItem("tarjetas", t);
       mostrarAviso("Tarjeta guardada", deshacerItem("tarjetas", antes, t));
     } else if (tipo === "ahorro") {
-      const antes = st.metas.find((x) => x.id === id), saldoAntes = st.cfg.saldo, queda0 = teQueda();
+      const antes = st.metas.find((x) => x.id === id), saldoAntes = st.cfg.saldo, platasAntes = st.cfg.platas, queda0 = teQueda();
       // Sumar a una meta mueve plata que ya tenés: no hace falta preguntar nada (la cuenta está en sumarAMeta, saldo.js).
-      const r = sumarAMeta(st.cfg.saldo, antes, monto("monto", "el monto")), m = r.meta;
+      // En dólares sale de la plata de respaldo, si hay una (porMeta, respaldo.js).
+      const r = sumarAMeta(st.cfg.saldo, antes, monto("monto", "el monto")), m = r.meta, saleDePlata = porMeta(st.cfg.platas, antes, antes.ahorrado - m.ahorrado, hoy);
       ponerItem("metas", m);
       if (r.saldo !== saldoAntes) ponerSaldo(r.saldo);
-      mostrarAviso(unir("Sumaste " + V.plata(m.ahorrado - antes.ahorrado, { moneda: m.moneda === "USD" ? "US$ " : "$" }) + " a " + m.nombre + ". Ahora tenés " + V.plata(m.ahorrado, { moneda: m.moneda === "USD" ? "US$ " : "$" }), efecto(queda0)), () => { ponerItem("metas", antes); if (saldoAntes) ponerSaldo(saldoAntes); });
+      if (saleDePlata) ponerPlatas(saleDePlata);
+      mostrarAviso(unir("Sumaste " + V.plata(m.ahorrado - antes.ahorrado, { moneda: m.moneda === "USD" ? "US$ " : "$" }) + " a " + m.nombre + ". Ahora tenés " + V.plata(m.ahorrado, { moneda: m.moneda === "USD" ? "US$ " : "$" }), efecto(queda0)), () => { ponerItem("metas", antes); if (saldoAntes) ponerSaldo(saldoAntes); if (saleDePlata) ponerPlatas(platasAntes); });
       if (infoMeta(m, hoy).cumplida && !infoMeta(antes, hoy).cumplida) st.metaOk = m;
     } else if (tipo === "retiro") {
-      const antes = st.metas.find((x) => x.id === id), saldoAntes = st.cfg.saldo, queda0 = teQueda();
+      const antes = st.metas.find((x) => x.id === id), saldoAntes = st.cfg.saldo, platasAntes = st.cfg.platas, queda0 = teQueda();
       const c = monto("monto", "el monto");
       const $ = (n) => V.plata(n, { moneda: antes.moneda === "USD" ? "US$ " : "$" });
       if (c > antes.ahorrado) throw "Es más de lo que tenés guardado (" + $(antes.ahorrado) + ").";
@@ -506,8 +569,11 @@ function guardarForm() {
       if (antes.moneda === "USD" && v.gasto && !cot) throw "Para anotarlo en pesos falta el valor del dólar. Cargalo en Ajustes › Dólar o apagá «Ya la gasté».";
       // La plata sale de la meta y queda para usar; si ya se gastó, además se anota el gasto. La cuenta está en sacarDeMeta (saldo.js).
       const r = sacarDeMeta(st.cfg.saldo, st.metas, antes, c);
+      // De una meta en dólares, con una plata de respaldo: lo que se saca vuelve a esa plata, salvo que ya se haya gastado.
+      const aLaPlata = v.gasto ? null : porMeta(st.cfg.platas, antes, c, hoy);
       ponerItem("metas", r.meta);
       if (r.saldo && r.saldo !== saldoAntes) ponerSaldo(r.saldo);
+      if (aLaPlata) ponerPlatas(aLaPlata);
       let mov = null;
       if (v.gasto) {
         // Lo de una meta de ejemplo es de ejemplo, y lo que salió de una meta en dólares nunca estuvo en lo que te queda.
@@ -517,7 +583,7 @@ function guardarForm() {
       }
       const ahora = teQueda();
       mostrarAviso(unir("Sacaste " + $(c) + " de " + antes.nombre, ahora === null ? "" : ahora !== queda0 ? efecto(queda0) : "Lo que te queda no cambia"),
-        () => { ponerItem("metas", antes); if (saldoAntes) ponerSaldo(saldoAntes); if (mov) quitarMov(mov.id); });
+        () => { ponerItem("metas", antes); if (saldoAntes) ponerSaldo(saldoAntes); if (aLaPlata) ponerPlatas(platasAntes); if (mov) quitarMov(mov.id); });
     } else if (tipo === "pago") {
       const antes = st.deudas.find((x) => x.id === id), queda0 = teQueda();
       const c = monto("monto", "el monto");
@@ -542,10 +608,13 @@ function guardarForm() {
 function borrarForm() {
   const lista = LISTA_DE[st.form.tipo];
   const x = st[lista].find((i) => i.id === st.form.id);
-  const cuotas = st.form.tipo === "compra" ? movsDeCompra(st.movs, x.id) : [], saldoAntes = st.cfg.saldo;
+  const cuotas = st.form.tipo === "compra" ? movsDeCompra(st.movs, x.id) : [], saldoAntes = st.cfg.saldo, platasAntes = st.cfg.platas;
   cuotas.forEach((m) => quitarMov(m.id));
   quitarItem(lista, x.id);
-  mostrarAviso("Borrado", () => { ponerItem(lista, x); cuotas.forEach(guardarMov); if (lista === "metas" && saldoAntes && saldoAntes !== st.cfg.saldo) ponerSaldo(saldoAntes); });
+  // Una meta en dólares que se borra: si de lo suyo quedaba algo por preguntar (¿está dentro de la plata de respaldo?), ya no hace falta.
+  const sinPreguntar = lista === "metas" && x.moneda === "USD" && !x.id.startsWith("ej_") && metaCorregida(st.cfg.platas, -x.ahorrado);
+  if (sinPreguntar) ponerPlatas(sinPreguntar);
+  mostrarAviso("Borrado", () => { ponerItem(lista, x); cuotas.forEach(guardarMov); if (lista === "metas" && saldoAntes && saldoAntes !== st.cfg.saldo) ponerSaldo(saldoAntes); if (sinPreguntar) ponerPlatas(platasAntes); });
 }
 
 /* ---------- grupos ---------- */
@@ -633,7 +702,8 @@ async function unirCodigo(texto) {
 // Cada grupo conectado se junta con el servidor al abrir la app, al volver a ella, al recuperar internet,
 // cuando otro guarda (aviso al instante) y un ratito después de cada cambio propio.
 const llaves = new Map(), colas = new Map(), subidas = new Map();
-const llaveDe = (codigo) => { if (!llaves.has(codigo)) llaves.set(codigo, derivar(codigo)); return llaves.get(codigo); };
+// Si sacar la llave falla una vez, no queda guardado el error: la próxima se intenta de nuevo.
+const llaveDe = (codigo) => { if (!llaves.has(codigo)) llaves.set(codigo, derivar(codigo).catch((e) => { llaves.delete(codigo); throw e; })); return llaves.get(codigo); };
 function sincronizarGrupo(id, avisar = false) {
   const p = (colas.get(id) || Promise.resolve()).then(() => sincroUna(id, avisar));
   colas.set(id, p.catch(() => {}));
@@ -696,7 +766,7 @@ async function conectarGrupo() {
     mostrarAviso("¡Listo! El grupo quedó conectado.");
   } catch { if (st.compartir) st.compartir.error = "No pude conectar el grupo. Revisá que tengas internet y probá de nuevo."; }
   if (st.compartir) st.compartir.conectando = false;
-  await prepararCompartir();
+  await prepararCompartir().catch(() => {});
   dibujar();
 }
 
@@ -882,8 +952,9 @@ async function prepararCompartir() {
   if (!g) return;
   // Conectado: código corto y un link (el QR lleva el link, así se abre directo con la cámara del celu).
   const link = g.sync ? location.origin + location.pathname + "#u=" + g.sync.codigo : "";
-  const codigo = g.sync ? g.sync.codigo : await codificar(g);
-  const svg = await svgQR(link || codigo).catch(() => null);
+  // Si no se puede armar el código o el QR, la pantalla igual se muestra (antes, en un iPhone, se quedaba en «Conectando…» para siempre).
+  const codigo = g.sync ? g.sync.codigo : await codificar(g).catch(() => "");
+  const svg = codigo ? await svgQR(link || codigo).catch(() => null) : null;
   if (st.compartir && st.pantalla === "compartir") { Object.assign(st.compartir, { codigo, svg, link }); dibujar(); }
 }
 
@@ -996,8 +1067,12 @@ async function guardarPlataEd() {
   } else {
     const c = leerMonto(f.monto, f.moneda === "USD");
     if (c === null || c < 0) return fallar("Escribí cuánto tenés con números, por ejemplo 1.200.");
-    item.monto = c;
-    if (antes && antes.monto === c) item.fecha = antes.fecha;
+    // Si no tocó el número, queda el que estaba (el de la plata de respaldo puede tener más decimales que los que se ven). Si lo cambió,
+    // ese número es lo que hay: lo que la app había movido sola antes ya no se deshace (desde).
+    const igual = !!antes && Math.round(antes.monto) === c;
+    item.monto = igual ? antes.monto : c;
+    if (igual) item.fecha = antes.fecha;
+    if (antes && !igual) item.desde = Date.now(); else if (antes?.desde) item.desde = antes.desde;
   }
   // Mientras se buscaba el precio pudo llegar un cambio de otro dispositivo: se parte de lo de ahora.
   const p = f.antes?.p || limpiarPlatas(st.cfg.platas), nueva = f.antes ? f.antes.nueva : !antes;
@@ -1197,6 +1272,7 @@ history.replaceState({ p: "inicio" }, "");
 
 /* ---------- dibujar ---------- */
 function dibujar() {
+  respaldoAlDia();
   const letra = window.__miguitaLetra?.();
   document.body.className = st.cfg.tema + (st.cfg.movimiento ? " motion" : "") + (letra ? " letra-" + letra : "");
   document.querySelector('meta[name="theme-color"]').content = st.cfg.tema === "dark" ? "#33211A" : "#E2C9A0";
@@ -1453,7 +1529,7 @@ raiz.addEventListener("click", (e) => {
     case "tema": ponerConfig("tema", v); break;
     case "letra": window.__miguitaLetra?.(v); break;
     case "movimiento": ponerConfig("movimiento", !st.cfg.movimiento); break;
-    case "deshacer": st.aviso?.deshacer?.(); st.aviso = null; clearTimeout(timerAviso); break;
+    case "deshacer": { const a = st.aviso; sinTocarLaPlata(() => a?.deshacer?.()); if (a?.foto?.tocado) volverALaFoto(a.foto); st.aviso = null; clearTimeout(timerAviso); break; }
     case "nuevo": return abrirHoja();
     case "luego": st.avisoLuego = Date.now() + 3600e3; break;
     case "regaloListo": st.regaloRacha = false; break;
@@ -2034,6 +2110,24 @@ raiz.addEventListener("click", (e) => {
         if (saldoAntes) ponerSaldo(saldoAntes); else quitarConfig("saldo");
       });
       return volver();
+    }
+    // De cuál sale lo que se gasta cuando los pesos no alcanzan (ver logic/respaldo.js). La pregunta de Inicio y el interruptor de cada plata.
+    case "respaldoSi": case "respaldoNo": {
+      const p = st.cfg.platas, x = act === "respaldoSi" ? limpiarPlatas(p).items.find((y) => y.id === v) : null;
+      ponerPlatas(elegir(p, x ? x.id : "", st.metas));
+      mostrarAviso(x ? "Listo: cuando no te alcancen los pesos, lo que falta sale de " + V.deTus(x) + "." : "Dale, siguen aparte. Lo cambiás cuando quieras en Mis platas.", () => ponerPlatas(p));
+      break;
+    }
+    case "plataRespaldo": {
+      const p = st.cfg.platas, id = st.plataEd?.id;
+      if (id) ponerPlatas(elegir(p, limpiarPlatas(p).respaldo === id ? "" : id, st.metas));
+      break;
+    }
+    case "metasUsdAdentro": case "metasUsdAparte": {
+      const p = st.cfg.platas, queda0 = teQueda();
+      ponerPlatas(responderMetas(p, act === "metasUsdAdentro", hoy));
+      mostrarAviso(unir("Listo", efecto(queda0)), () => ponerPlatas(p));
+      break;
     }
     case "plataMover": { const [id, delta] = v.split("|"); ponerPlatas(moverVista(st.cfg.platas, id, +delta)); break; }
     case "plataVer": ponerPlatas(alternarVista(st.cfg.platas, v)); break;
