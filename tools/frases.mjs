@@ -17,7 +17,7 @@ const cats = categoriasIniciales();
 export const leerFrases = () => readFileSync(LISTA, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
 export const leerGuardado = () => JSON.parse(readFileSync(GUARDADO, "utf8"));
 
-const uno = (r) => [r.tipo, r.categoria, formatear(r.monto, { moneda: r.moneda === "USD" ? "US$ " : "$" }) + (r.opciones ? " (pregunta: " + r.opciones.map((c) => formatear(c)).join(" o ") + ")" : "") + (r.revisar ? " (a revisar)" : ""), "«" + r.detalle + "»"].join(" · ") + (r.medio ? " · con " + r.medio : "");
+const uno = (r) => [r.tipo, r.categoria, formatear(r.monto, { moneda: r.moneda === "USD" ? "US$ " : r.moneda ? r.moneda + " " : "$" }) + (r.opciones ? " (pregunta: " + r.opciones.map((c) => formatear(c)).join(" o ") + ")" : "") + (r.revisar ? " (a revisar)" : ""), "«" + r.detalle + "»"].join(" · ") + (r.medio ? " · con " + r.medio : "");
 // Cómo entiende la app una frase, igual que cuando se escribe en Inicio: varios gastos, uno solo, o sin monto.
 export function describir(frase) {
   const varios = leerVarios(frase, cats);

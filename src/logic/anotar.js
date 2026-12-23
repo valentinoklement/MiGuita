@@ -3,6 +3,9 @@
 // Si de verdad no se puede saber ("super 1500 verdu 2000", "nafta 20"), devuelve duda: la app le pregunta a la persona.
 // Ojo, documentado y probado: "1.5" se lee como 15 (el punto siempre es de miles); para decimales va la coma. Con "lucas", "1.5 lucas" son 1.500.
 // En dólares es al revés: los precios vienen con punto («4.99 usd», como los muestra Spotify), así que uno o dos números después del punto son centavos.
+// «4 birras 2500 c/u» y «2 entradas a 15000 cada una» son el total: el precio por la cantidad que dice antes.
+// Otras monedas («20 euros cena», «100 reales», «5000 pesos chilenos»): el monto queda en esa moneda (moneda: "EUR") y la app lo pasa a pesos (divisas.js).
+// En dólares, si se dijo «usdt» o «usdc» queda además en: "usdt" (con «dólares», «usd» o «verdes» no hay en).
 import { categoriasIniciales, paraAdivinar, RESPALDO } from "./categorias.js";
 import { LEXICO_GASTO, LEXICO_INGRESO, ES_GASTO, ES_SUMAR, ES_PLATA, DEBILES, UNEN, sinFamilia, tipoDe, hayPista, quitarAcentos } from "./lexico.js";
 import { idsDeTarjeta } from "./tarjeta.js";
@@ -63,6 +66,10 @@ const SOLO_CON_NUMERO = new Set(["k", "palo", "palos", "palito", "palitos", "mil
 const PESOS = new Set(["peso", "pesos", "pe", "mango", "mangos", "mangazos", "morlaco", "morlacos", "pesitos", "ars"]);
 // USDT y USDC valen un dólar cada uno: «20 usdt spotify» son US$ 20, no 20 pesos.
 const DOLARES = new Set(["usd", "u$s", "us$", "u$d", "usdt", "usdc", "dls", "dolar", "dolares", "verde", "verdes", "verdolagas", "dolarcitos"]);
+// Otras monedas. La palabra tiene que estar pegada al número, y «real» en singular no vale: «camiseta del real 50000» no son reales.
+const OTRA_DESPUES = new Map([["euro", "EUR"], ["euros", "EUR"], ["eur", "EUR"], ["€", "EUR"], ["reales", "BRL"], ["brl", "BRL"], ["clp", "CLP"], ["chilenos", "CLP"], ["uyu", "UYU"], ["uruguayos", "UYU"]]);
+const OTRA_ANTES = new Map([["€", "EUR"], ["eur", "EUR"], ["euros", "EUR"], ["r$", "BRL"], ["brl", "BRL"], ["clp", "CLP"], ["uyu", "UYU"]]);
+const GENTILICIO = new Map([["chilenos", "CLP"], ["uruguayos", "UYU"]]); // «5000 pesos chilenos»
 // Antes del número solo vale lo que no se confunde: en «manzanas verdes 3000», «verdes» es el color.
 const DOLARES_ANTES = new Set(["usd", "u$s", "us$", "u$d", "usdt", "usdc", "dls", "dolar", "dolares"]);
 // Multiplicadores que también son cosas: «2 palitos salados 3000» son dos paquetes, no dos millones.
@@ -85,22 +92,28 @@ function numero(t) {
 // Todos los montos que aparecen en el texto: { valor (pesos), fuerte, palabra, usd, desde, hasta }.
 function buscarMontos(original) {
   const s = quitarAcentos(original);
-  const toks = [...s.matchAll(/u\$s|u\$d|us\$|usd[tc]?(?=\d)|\$|\d+\/\d+(\/\d+)?|\d[\d.,]*|[a-zñ]+\d*/g)].map((m) => ({ t: m[0], i: m.index, f: m.index + m[0].length }));
+  const toks = [...s.matchAll(/u\$s|u\$d|us\$|r\$|€|usd[tc]?(?=\d)|\$|\d+\/\d+(\/\d+)?|\d[\d.,]*|[a-zñ]+\d*/g)].map((m) => ({ t: m[0], i: m.index, f: m.index + m[0].length }));
   const lista = [];
   let usado = -1; // hasta dónde llegó el monto anterior: en «50 usdt 75000», «usdt» es del 50 y no del 75000
   // «200 lucas en dólares», «compré usdt 50000» o «compré dólares 200000» son pesos que se pasaron a dólares, no 200.000 dólares.
   const conPunto = (c) => (/^(\d+|\d{1,3}(,\d{3})+)\.\d{1,2}$/.test(c.crudo || "") ? parseFloat(c.crudo.replace(/,/g, "")) * (c.veces || 1) : 0); // «4.99»: en dólares, el punto es de centavos
   const deMuchos = (c) => !c.crudo || (conPunto(c) || c.valor) >= 10000;
   const conMoneda = (c, i) => {
-    let j = i, previo = c.ini - 1 > usado ? toks[c.ini - 1] : null;
+    let j = i, previo = c.ini - 1 > usado ? toks[c.ini - 1] : null, dijo = ""; // dijo: la palabra con la que aclaró que son dólares
     if (previo?.t === "$") { c.fuerte = true; c.desde = previo.i; }
-    else if (previo && DOLARES_ANTES.has(previo.t) && !((/^usd[tc]$/.test(previo.t) || (/^dolar(es)?$/.test(previo.t) && /^compr/.test(toks[c.ini - 2]?.t || ""))) && deMuchos(c))) { c.usd = c.fuerte = true; c.desde = previo.i; }
+    else if (previo && DOLARES_ANTES.has(previo.t) && !((/^usd[tc]$/.test(previo.t) || (/^dolar(es)?$/.test(previo.t) && /^compr/.test(toks[c.ini - 2]?.t || ""))) && deMuchos(c))) { c.usd = c.fuerte = true; c.desde = previo.i; dijo = previo.t; }
+    else if (previo && OTRA_ANTES.has(previo.t)) { c.div = OTRA_ANTES.get(previo.t); c.fuerte = true; c.desde = previo.i; }
     const sig = toks[j + 1];
-    if (sig && PESOS.has(sig.t)) { c.usd = false; c.fuerte = true; c.hasta = sig.f; j++; }
-    else if (sig && DOLARES.has(sig.t)) { c.usd = c.fuerte = true; c.hasta = sig.f; j++; }
-    else if (sig?.t === "en" && DOLARES_ANTES.has(toks[j + 2]?.t) && !deMuchos(c)) { c.usd = c.fuerte = true; c.hasta = toks[j + 2].f; j += 2; } // «100 en dólares»
-    if (c.usd && conPunto(c)) c.valor = conPunto(c);
+    if (sig && PESOS.has(sig.t) && GENTILICIO.has(toks[j + 2]?.t)) { c.div = GENTILICIO.get(toks[j + 2].t); c.usd = false; c.fuerte = true; c.hasta = toks[j + 2].f; j += 2; }
+    else if (sig && PESOS.has(sig.t)) { c.usd = false; c.fuerte = true; c.hasta = sig.f; j++; }
+    else if (sig && DOLARES.has(sig.t)) { c.usd = c.fuerte = true; c.hasta = sig.f; dijo = sig.t; j++; }
+    else if (sig && OTRA_DESPUES.has(sig.t)) { c.div = OTRA_DESPUES.get(sig.t); c.usd = false; c.fuerte = true; c.hasta = sig.f; j++; }
+    else if (sig?.t === "en" && DOLARES_ANTES.has(toks[j + 2]?.t) && !deMuchos(c)) { c.usd = c.fuerte = true; c.hasta = toks[j + 2].f; dijo = toks[j + 2].t; j += 2; } // «100 en dólares»
+    if ((c.usd || c.div) && conPunto(c)) c.valor = conPunto(c);
+    // «15 usdt» no es lo mismo que «15 dólares» para quien tiene las dos cosas: de eso depende de cuál de sus platas sale (respaldo.js).
+    if (c.usd && /^usd[tc]$/.test(dijo)) c.en = dijo;
     usado = j;
+    c.fin = j; // hasta qué palabra llega: después puede venir «c/u»
     lista.push(c);
     return j;
   };
@@ -180,6 +193,28 @@ function buscarMontos(original) {
       i = conMoneda({ valor, fuerte: true, palabra: true, desde: k.i, hasta: toks[fin].f, ini: i }, fin);
     }
   }
+  // «4 birras 2500 c/u», «2 entradas a 15000 cada una»: el precio es de cada una, y lo que se anota es el total. La cantidad es el número
+  // suelto más cercano de antes (en cifras o en palabras), sin pasar por arriba de otro monto. Sin cantidad, queda el precio como está.
+  for (const c of lista) {
+    if (c.palabra || c.veces || c.fin === undefined) continue;
+    const a = toks[c.fin + 1], b = toks[c.fin + 2];
+    if (!a || !b || !((a.t === "c" && b.t === "u" && b.i - a.f <= 1) || (a.t === "cada" && /^(uno|una|u)$/.test(b.t)))) continue;
+    let q = 0;
+    for (let i = c.ini - 1; i >= 0 && !q; i--) {
+      const t = toks[i].t;
+      if (lista.some((o) => o !== c && esReal(o) && i >= o.ini && i <= o.fin)) break;
+      if (POR[toks[i + 1]?.t] !== undefined) continue; // «2 lucas» es plata, no una cantidad
+      if (/^\d{1,3}$/.test(t) && Number(t) >= 2) q = Number(t);
+      else if (PALABRAS[t] >= 2 && PALABRAS[t] <= 99) q = PALABRAS[t];
+    }
+    c.hasta = b.f; c.fin += 2; // «c/u» es parte del monto, no del detalle
+    if (!q) continue;
+    c.valor *= q; c.veces = q; c.fuerte = true;
+    // «a 15000 cada una»: la «a» se va con el precio, para que el detalle quede «2 entradas».
+    let antes = toks[c.ini - 1];
+    if (antes?.t === "$") antes = toks[c.ini - 2];
+    if (antes && /^(a|de|por)$/.test(antes.t) && antes.f <= c.desde) c.desde = antes.i;
+  }
   return lista;
 }
 
@@ -219,27 +254,42 @@ export function leerTexto(texto, cats = POR_DEFECTO, aprendidas = {}) {
   const detalle = soloSigno === "mas" || soloSigno === "menos" ? "" : resto;
   const conMedio = conQuePago(resto, plano, tipo, cats, aprendidas);
   const r = { tipo: conMedio.tipo, monto: Math.round(e.c.valor * 100), detalle: detalle ? detalle[0].toUpperCase() + detalle.slice(1) : "", categoria: conMedio.categoria };
-  if (e.c.usd) r.moneda = "USD";
+  if (e.c.usd) { r.moneda = "USD"; if (e.c.en) r.en = e.c.en; } else if (e.c.div) r.moneda = e.c.div;
+  if (r.moneda && tipo === "gasto" && esDeLaMoneda(quitarAcentos(sin))) r.deLaMoneda = true;
   if (e.opciones) r.opciones = e.opciones.map((v) => Math.round(v * 100));
   if (conMedio.medio) r.medio = conMedio.medio;
   return r;
 }
 
+// Comprar, guardar o depositar dólares (o euros, o USDT) no es gastarlos: «compré 100 dólares», «ahorré 50 usdt», «deposité 200 usdt en
+// binance». Ahí la moneda es lo que se compró o se guardó, no con qué se pagó. Se marca (deLaMoneda) para que la app no lo reste de la
+// plata que la persona tiene en esa moneda: sería hacer la cuenta al revés. Sigue siendo, como siempre, un gasto en pesos.
+// sinMonto: la frase sin acentos y ya sin el monto ni la moneda. Con «ahorré» o «junté» vale siempre; con «compré», «guardé», «deposité» o
+// «cargué», solo si no dice qué (o dice nada más dónde o para qué): «compré zapatillas 100 dólares» y «cargué nafta 30 usdt» son gastos.
+const ACERCA_DE_LA_MONEDA = /^(?:(?:hoy|ayer|ya|recien)\s+)?(?:me\s+|nos\s+)?(ahorre|ahorramos|ahorro de|junte|juntamos|compre|compramos|compras? de|compras?|guarde|guardamos|deposite|depositamos|deposito de|cargue|recargue)\b\s*(.*)$/;
+const SOLO_DONDE = /^(?:(?:en|a|al|para|desde|por)\s+(?:(?:el|la|los|las|mi|mis|un|una)\s+)?[a-zñ0-9]+(?:\s+de\s+[a-zñ0-9]+)?)?$/;
+function esDeLaMoneda(sinMonto) {
+  const m = ACERCA_DE_LA_MONEDA.exec(sinMonto.replace(/\s+/g, " ").trim().replace(/[.!¡¿?,;:]+$/, ""));
+  return !!m && (/^(ahorr|junt)/.test(m[1]) || SOLO_DONDE.test(m[2].trim()));
+}
+
 // Cambiar dólares o USDT a pesos no es un gasto ni un ingreso: esa plata ya era de la persona. «cambié 50 usdt a 75000», «vendí 100 usdt»,
-// «pasé 100 dólares a pesos». Devuelve { que: "usdt"|"usdc"|"usd", monto, pesos? } en centavos, o null si no es eso («pasé 100 usd a Juan»).
+// «pasé 100 dólares a pesos», y lo mismo con euros, reales o pesos chilenos y uruguayos («vendí 100 euros»). Devuelve
+// { que: "usdt"|"usdc"|"usd"|"EUR"|"BRL"|"CLP"|"UYU", monto, pesos? } en centavos, o null si no es eso («pasé 100 usd a Juan»).
 // pesos: el número que dijo, que puede ser el total o a cuánto se los pagaron (lo decide la app, que sabe a cuánto está).
 export function leerCambio(texto) {
   const s = String(texto).replace(/\s+/g, " ").trim().replace(/[.!]+$/, ""), t = quitarAcentos(s), verbo = /^(?:(?:hoy|ayer|ya|recien) )?(cambie|vendi|converti|pase) (?:mis |los |unos )?/.exec(t);
   if (!verbo) return null;
   const [a, b, otro] = buscarMontos(s);
-  if (!a?.usd || a.desde > verbo[0].length || otro || (b && (b.usd || b.valor < 100))) return null; // nadie paga un dólar a menos de $100
+  // Nadie paga un dólar o un euro a menos de $100. (En otras monedas el segundo número tiene que ser el total: una sola unidad vale menos.)
+  if (!(a?.usd || a?.div) || a.desde > verbo[0].length || otro || (b && (b.usd || b.div || b.valor < 100))) return null;
   const sinApp = (x) => x.replace(/ ?\b(?:en|de|desde|por) (?:belo|binance|lemon|ripio|nexo|bitso|cocos|bybit|okx|fiwind|astropay|satoshitango|takenos|wallbit)\b/g, "").trim();
   const resto = sinApp(t.slice(a.hasta));
   const conPesos = b && /^(?:a|por|en|=)?$/.test(sinApp(t.slice(a.hasta, b.desde))) && /^(?:pesos|ars|cada uno|c\/u)?$/.test(sinApp(t.slice(b.hasta))), aPesos = /^(?:a|en|por) (?:pesos|ars)$/.test(resto);
   if (!(conPesos || aPesos || (!resto && verbo[1] !== "pase"))) return null;
   if (b && !conPesos) return null;
   const pedazo = t.slice(a.desde, a.hasta);
-  return { que: pedazo.includes("usdt") ? "usdt" : pedazo.includes("usdc") ? "usdc" : "usd", monto: Math.round(a.valor * 100), ...(b && { pesos: Math.round(b.valor * 100) }) };
+  return { que: a.div || (pedazo.includes("usdt") ? "usdt" : pedazo.includes("usdc") ? "usdc" : "usd"), monto: Math.round(a.valor * 100), ...(b && { pesos: Math.round(b.valor * 100) }) };
 }
 
 // Lo mismo cuando viene con algo más: «cambié 50 usdt a 75000 y gasté 20000 en nafta» → { cambio, resto: "gasté 20000 en nafta" }.

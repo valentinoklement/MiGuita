@@ -73,3 +73,20 @@ test("platas: colores y etiquetas", () => {
   assert.equal(P.etiquetaDe({ tipo: "inv", moneda: "USD" }), "US$ ");
   assert.equal(P.etiquetaDe({ tipo: "inv", moneda: "ARS" }), "$");
 });
+
+test("platas en otra moneda: solo las monedas que se conocen, con su etiqueta y sin mezclarse con los pesos", () => {
+  const eur = { id: "e", tipo: "div", nombre: "Euros", moneda: "EUR", monto: 30000, color: 4 };
+  const limpio = P.limpiar({ items: [eur, { ...eur, id: "r", moneda: "BRL" }, { ...eur, id: "g", moneda: "GBP" }, { ...eur, id: "s" , moneda: undefined }, { ...eur, id: "p", moneda: "__proto__" },
+    { ...eur, id: "o", tipo: "otra" }, { ...eur, id: "c", cosas: [{ t: "BTC", n: 1 }], donde: "belo", mercado: "us" }] });
+  assert.deepEqual(limpio.items.map((x) => [x.id, x.tipo, x.moneda]), [["e", "div", "EUR"], ["r", "div", "BRL"], ["o", "otra", "ARS"], ["c", "div", "EUR"]], "una moneda que no se conoce no entra; en otro tipo, los euros no valen");
+  assert.ok(!("cosas" in limpio.items[3]) && !("donde" in limpio.items[3]) && !("mercado" in limpio.items[3]), "es un número: sin monedas adentro, sin app ni mercado");
+  assert.deepEqual(P.limpiar(limpio), limpio, "limpiar dos veces da lo mismo");
+  assert.equal(P.etiquetaDe(eur), "€ "); assert.equal(P.etiquetaDe({ ...eur, moneda: "BRL" }), "R$ "); assert.equal(P.etiquetaDe({ ...eur, moneda: "CLP" }), "CLP ");
+  assert.equal(P.letraDe(eur), "€"); assert.equal(P.letraDe({ ...eur, moneda: "UYU" }), "$");
+  assert.equal(P.enOtraMoneda(eur), true); assert.equal(P.enOtraMoneda(usd), true); assert.equal(P.enOtraMoneda({ ...usd, moneda: "ARS" }), false);
+  assert.deepEqual(P.MONEDAS_DIV, [["EUR", "Euros"], ["BRL", "Reales"], ["CLP", "Pesos chilenos"], ["UYU", "Pesos uruguayos"]]);
+  assert.ok(P.TIPOS_PLATA.some((t) => t[0] === "div" && P.MONEDAS_DIV.some((m) => m[0] === t[2])), "la moneda con la que nace una plata nueva es una de las que se pueden elegir");
+  // No puede ser la plata de la que sale lo que se gasta cuando no alcanzan los pesos: eso es solo para dólares.
+  assert.equal("respaldo" in P.limpiar({ items: [eur], respaldo: "e" }), false);
+  assert.equal(P.vistas({ items: [eur] }).includes("total"), true);
+});

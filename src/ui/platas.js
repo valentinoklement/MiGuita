@@ -1,7 +1,9 @@
 // Mis platas: dólares, cripto, inversiones y lo demás, qué se ve en Inicio y en qué orden.
 import { Art } from "../art/art.js";
 import { formatear, leerMonto, montoEnCampo } from "../logic/dinero.js";
-import { limpiar, TIPOS_PLATA, CON_APP, CON_COSAS, MAX_COSAS, PUEDE_RESPALDAR, etiquetaDe, enPesos, cambioDe, detalleDe, sinPrecio, nombreMercado } from "../logic/platas.js";
+import { limpiar, TIPOS_PLATA, MONEDAS_DIV, CON_APP, CON_COSAS, MAX_COSAS, PUEDE_RESPALDAR, etiquetaDe, enOtraMoneda, enPesos, cambioDe, detalleDe, sinPrecio, nombreMercado } from "../logic/platas.js";
+import { plataDe } from "../logic/respaldo.js";
+import { pluralDivisa } from "../logic/divisas.js";
 import { APPS, MERCADOS, nombreApp, textoCantidad } from "../logic/precios.js";
 import { dolarElegido, dolarDicho } from "../logic/dolar.js";
 import { esc } from "./pantallas.js";
@@ -21,7 +23,7 @@ export function crearVistasPlatas(st, hoy, V) {
     // Con varias monedas o acciones: el total arriba y cada una con su cantidad y lo que vale.
     const cosas = x?.cosas ? detalleDe(x, d, precios()).map((c) => `<small class="cosa"><span>${st.cfg.ocultar ? "•••••" : textoCantidad(c.n)} ${esc(c.t)}</span><span>${c.pesos === null ? "sin precio" : plata(V.entero(c.pesos))}</span></small>`).join("") : "";
     const sub = id === "total" ? "Todo junto: la suma de las que están prendidas" : id === "pesos" ? "Lo que tenés en pesos. Baja y sube con lo que anotás" :
-      (x.cosas ? (v === null ? "Falta traer el precio" : plata(V.entero(v)) + (sinPrecio(x, d, precios()).length ? " · falta sumar " + sinPrecio(x, d, precios()).join(", ") : "")) : monto(x) + (x.moneda === "USD" && v !== null ? " · ≈ " + plata(V.entero(v)) : "")) + donde +
+      (x.cosas ? (v === null ? "Falta traer el precio" : plata(V.entero(v)) + (sinPrecio(x, d, precios()).length ? " · falta sumar " + sinPrecio(x, d, precios()).join(", ") : "")) : monto(x) + (enOtraMoneda(x) && v !== null ? " · ≈ " + plata(V.entero(v)) : "")) + donde +
       (p.respaldo === id ? " · de acá sale lo que gastás cuando no alcanzan los pesos" : "");
     const dato = `<b>${nombre}</b><small>${sub}</small>${cosas}${cambio ? `<small>${cambio[0].toUpperCase() + cambio.slice(1)}</small>` : ""}`;
     const clase = id === "total" ? "pd-total" : id === "pesos" ? "pd-pesos" : "pd-" + x.color;
@@ -34,8 +36,9 @@ export function crearVistasPlatas(st, hoy, V) {
   function platas() {
     const p = limpiar(st.cfg.platas), d = dolar();
     const sumar = `<div class="chips" role="group" aria-label="Sumar una plata">` + TIPOS_PLATA.map(([t, n]) => `<button class="pp" data-act="plataNueva" data-v="${t}">+ ${n}</button>`).join("") + "</div>";
-    const usaDolar = p.items.some((x) => x.mercado === "us" || (x.moneda === "USD" && !CON_APP.includes(x.tipo) && !x.cosas));
-    const conPrecio = p.items.some((x) => CON_APP.includes(x.tipo) || x.cosas);
+    const otraMoneda = p.items.some((x) => x.tipo === "div");
+    const usaDolar = otraMoneda || p.items.some((x) => x.mercado === "us" || (x.moneda === "USD" && !CON_APP.includes(x.tipo) && !x.cosas));
+    const conPrecio = otraMoneda || p.items.some((x) => CON_APP.includes(x.tipo) || x.cosas);
     const hora = Math.max(0, ...Object.values(precios()).map((y) => y.t || 0));
     return back("Inicio") + hdr("Tu plata", "Mis platas", "", "platas") +
       (p.items.length ? crd(lbl("En Inicio, en este orden") + p.orden.map((id, i) => fila(p, id, i)).join("")) +
@@ -44,7 +47,7 @@ export function crearVistasPlatas(st, hoy, V) {
       (conPrecio ? `<div class="chips precios-fila"><button class="pp" data-act="actualizarPrecios">${st.preciosCargando ? "Buscando precios…" : "Actualizar precios"}</button>${hora ? `<span class="sub">Los últimos son del ${new Date(hora).toLocaleString("es-AR", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", " a las")}</span>` : ""}</div>` +
         (st.preciosError ? `<div class="msg" role="alert">${esc(st.preciosError)}</div>` : "") : "") +
       lbl("Sumar") + sumar +
-      (usaDolar ? `<div class="hint">${d ? "Lo que está en dólares se pasa a pesos con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " (" + formatear(d) + "). Lo cambiás en Ajustes › Dólar." : "Para sumarlas falta el valor del dólar: cargalo en Ajustes › Dólar."}</div>` : "");
+      (usaDolar ? `<div class="hint">${d ? "Lo que está en dólares" + (otraMoneda ? " o en otra moneda" : "") + " se pasa a pesos con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " (" + formatear(d) + "). Lo cambiás en Ajustes › Dólar." : "Para sumarlas falta el valor del dólar: cargalo en Ajustes › Dólar."}</div>` : "");
   }
 
   // Dónde está: con eso la app sabe a qué precio pasarlo a pesos.
@@ -69,7 +72,7 @@ export function crearVistasPlatas(st, hoy, V) {
   function moverEd(f) {
     const x = limpiar(st.cfg.platas).items.find((y) => y.id === f.id);
     if (!x || x.cosas) return "";
-    const c = leerMonto(f.mueve, x.moneda === "USD"), v = c ? enPesos({ ...x, monto: c }, dolar(), precios()) : null, usd = x.moneda === "USD";
+    const usd = enOtraMoneda(x), c = leerMonto(f.mueve, usd), v = c ? enPesos({ ...x, monto: c }, dolar(), precios()) : null; // usd: no está en pesos
     return crd(lbl("Sumar o pasar a pesos") + `<div class="sub">Tenés ${monto(x)}. Poné cuánto y la app hace la cuenta.</div>` +
       campo("mueve", f.mueve, usd ? "por ejemplo 100" : "por ejemplo 50.000", "Cuánto sumás o pasás a pesos") +
       (c && usd ? `<div class="sub">Si lo pasás a pesos, ¿cuántos te dieron?</div>` + campo("pesos", f.pesos, v ? "≈ " + montoEnCampo(V.entero(v)) : "los pesos que te dieron", "Cuántos pesos te dieron") +
@@ -78,19 +81,35 @@ export function crearVistasPlatas(st, hoy, V) {
       `<div class="btnrow"><button class="btn pp alt" data-act="plataSumar">Sumar</button><button class="btn pp" data-act="plataAPesos">Pasar a pesos</button></div>`);
   }
 
+  // Lo que se anota aclarando la moneda entra o sale de la plata de esa moneda (logic/respaldo.js). Acá se le cuenta a la persona, con un
+  // ejemplo, solo en la plata a la que de verdad iría: [cómo se dice, ejemplo], o null.
+  function seAnotaAca(f) {
+    const que = f.tipo === "div" ? f.moneda : PUEDE_RESPALDAR.includes(f.tipo) ? f.tipo : "";
+    if (!que) return null;
+    // Con la plata como quedaría al guardar: una nueva todavía no está en la lista, y a una que ya está se le puede haber cambiado la moneda.
+    const p = limpiar(st.cfg.platas), id = f.id || "(nueva)", asi = { id, tipo: f.tipo, nombre: "", moneda: f.tipo === "div" ? f.moneda : "USD", monto: 0, color: 0 };
+    const con = { ...p, items: f.id ? p.items.map((x) => (x.id === id ? { ...x, moneda: asi.moneda } : x)) : [...p.items, asi] };
+    if (plataDe(con, que)?.id !== id) return null;
+    const EJEMPLOS = { usd: ["dólares", "cena 15 dólares"], usdt: ["USDT", "cena 15 usdt"], usdc: ["USDC", "cena 15 usdc"], EUR: ["euros", "cena 20 euros"], BRL: ["reales", "cena 100 reales"], CLP: ["pesos chilenos", "cena 20000 pesos chilenos"], UYU: ["pesos uruguayos", "cena 800 pesos uruguayos"] };
+    return EJEMPLOS[que] || null;
+  }
+
   function plataEd() {
     const f = st.plataEd;
     if (!f) return back("Mis platas");
-    const elige = f.tipo === "inv" || f.tipo === "otra", cosas = CON_COSAS.includes(f.tipo), esRespaldo = !!f.id && limpiar(st.cfg.platas).respaldo === f.id;
+    const elige = f.tipo === "inv" || f.tipo === "otra", cosas = CON_COSAS.includes(f.tipo), esRespaldo = !!f.id && limpiar(st.cfg.platas).respaldo === f.id, div = f.tipo === "div";
+    const aca = cosas ? null : seAnotaAca(f), solo = CON_APP.includes(f.tipo) || cosas || div; // solo: su valor en pesos se actualiza solo
     return back("Mis platas") + hdr("Mis platas", f.id ? "Cambiar plata" : "Sumar plata") + (f.id ? moverEd(f) : "") +
-      lbl("Nombre") + campo("nombre", f.nombre, f.tipo === "acc" ? "por ejemplo: Mis acciones" : "por ejemplo: acciones", "Nombre", 24) +
+      lbl("Nombre") + campo("nombre", f.nombre, f.tipo === "acc" ? "por ejemplo: Mis acciones" : div ? "por ejemplo: Euros" : "por ejemplo: acciones", "Nombre", 24) +
       (cosas ? cosasEd(f) : (CON_APP.includes(f.tipo) ? selectorApp(f) : "") +
         (elige ? lbl("¿En qué moneda?") + chips("plataMoneda", [["ARS", "Pesos"], ["USD", "Dólares"]], f.moneda, "Moneda") : "") +
-        lbl(f.id ? "Corregir cuánto tenés" : f.tipo === "usdt" || f.tipo === "usdc" ? "¿Cuántos " + f.tipo.toUpperCase() + " tenés?" : f.moneda === "USD" ? "¿Cuánto tenés, en dólares?" : "¿Cuánto tenés, en pesos?") +
+        (div ? lbl("¿Qué moneda?") + chips("plataMoneda", MONEDAS_DIV, f.moneda, "Moneda") : "") +
+        lbl(f.id ? "Corregir cuánto tenés" : f.tipo === "usdt" || f.tipo === "usdc" ? "¿Cuántos " + f.tipo.toUpperCase() + " tenés?" : div ? "¿Cuántos " + pluralDivisa(f.moneda) + " tenés?" : f.moneda === "USD" ? "¿Cuánto tenés, en dólares?" : "¿Cuánto tenés, en pesos?") +
         campo("monto", f.monto, "por ejemplo 1.200", "Cuánto tenés")) +
       `<div class="hint">${esRespaldo ? "Su valor en pesos se actualiza solo. Cuánto tenés lo lleva la app con lo que anotás; si no coincide con lo que tenés de verdad, corregilo acá, sin contar lo que guardaste en metas." :
-        (CON_APP.includes(f.tipo) || cosas ? "Su valor en pesos se actualiza solo. Cuánto tenés lo cambiás vos." : "Esto lo actualizás vos cuando cambie.") + " No toca tus pesos ni lo que anotás."}</div>` +
-      (f.id && PUEDE_RESPALDAR.includes(f.tipo) ? crd(`<div class="srow f"><span class="rt"><b>Gastar de acá</b><small>Cuando no te alcanzan los pesos, lo que falta sale solo de acá, al precio del día. Lo que cobrás en dólares entra acá.</small></span>${interruptor("plataRespaldo", esRespaldo, "Gastar de acá cuando no alcanzan los pesos")}</div>`) : "") +
+        aca ? (solo ? "Su valor en pesos se actualiza solo. " : "") + `Lo que anotes en ${aca[0]} («${aca[1]}») entra o sale de acá, sin tocar tus pesos. Si no coincide con lo que tenés de verdad, corregilo acá.` :
+        (solo ? "Su valor en pesos se actualiza solo. Cuánto tenés lo cambiás vos." : "Esto lo actualizás vos cuando cambie.") + " No toca tus pesos ni lo que anotás."}</div>` +
+      (f.id && PUEDE_RESPALDAR.includes(f.tipo) ? crd(`<div class="srow f"><span class="rt"><b>Gastar de acá</b><small>Lo que anotás sin aclarar la moneda sale de tus pesos y, cuando no alcanzan, lo que falta sale solo de acá, al precio del día. Lo que anotás en dólares entra o sale de acá directo.</small></span>${interruptor("plataRespaldo", esRespaldo, "Gastar de acá cuando no alcanzan los pesos")}</div>`) : "") +
       (f.error ? `<div class="msg" role="alert">${esc(f.error)}</div>` : "") +
       `<button class="btn pp w" data-act="plataEdGuardar">${f.buscando ? "Buscando el precio…" : "Guardar"}</button>` +
       (f.id ? `<button class="btn pp w alt del" data-act="plataBorrar">${st.confirmar === "plata" ? "Tocá de nuevo para borrar" : "Borrar"}</button>` : "");

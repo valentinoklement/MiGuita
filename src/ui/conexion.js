@@ -34,8 +34,12 @@ export function crearConexion({ st, base, listasPlan, ponerConfig, quitarConfig,
       return;
     }
     if (st.cfg.vinculo?.codigo !== vin.codigo) return;
-    // Se aplica lo que llegó, salvo lo que se cambió acá mientras viajaba (eso se manda en la próxima).
-    const ahora = aplanar(base.leerEstado());
+    // Si mientras viajaba se cambió algo acá (se anotó un gasto), de esta vuelta no se aplica nada y se junta de nuevo con lo de ahora.
+    // Antes se aplicaba lo demás y se daba la vuelta por hecha: lo que se había cambiado acá quedaba como «solo lo cambié yo» y en la
+    // próxima pisaba entero lo del otro dispositivo (con una plata, se perdía lo que el otro había anotado en esa moneda). Lo que ya
+    // quedó guardado en el servidor no molesta: la próxima vuelta lo junta con lo de acá partiendo de lo mismo que esta.
+    const ahora = aplanar(base.leerEstado()), hAhora0 = huellas(ahora);
+    if ([...new Set([...Object.keys(antes), ...Object.keys(hAhora0)])].some((k) => antes[k] !== hAhora0[k])) { programarVinculo(); return; }
     let cambio = false, otraVez = false;
     aplicandoRemoto = true;
     try {

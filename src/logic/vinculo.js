@@ -115,16 +115,99 @@ function juntarCategorias(l, r, orden) {
     ingreso: juntarPorId(l?.ingreso, r?.ingreso, { respaldo: RESPALDO.ingreso, fab: fab.ingreso, orden }) };
 }
 
+// Cuándo tocó la persona esa plata a mano por última vez (0 si nunca): escribió cuánto hay (desde), o usó «Sumar» o una meta en dólares (mano).
+const aMano = (y) => Math.max(y?.mano || 0, y?.desde || 0);
 // Las platas de los dos lados, una por una y con la regla de siempre (b: huellas de la última vez). El orden y cuáles se ven quedan como en el lado
 // que gana: el de cambio más nuevo. De una que está en un solo lado y no estaba antes (o no se sabe), siempre se supone que es nueva y queda.
 function juntarPlatas(l, r, b, ganaL = reciente(l) >= reciente(r)) {
   const [g, o] = ganaL ? [l, r] : [r, l], deG = new Map(itemsDe(g).map((x) => [x.id, x])), deO = new Map(itemsDe(o).map((x) => [x.id, x]));
   const elegir = (id) => {
     const x = deG.get(id), y = deO.get(id), antes = b["config|platas#" + id];
-    if (x && y) return huella(x) === antes ? y : x;
+    // Si la cambiaron los dos, queda la que la persona tocó a mano más tarde (escribió cuánto hay, «Sumar», una meta en dólares): eso no
+    // se pisa con una cuenta que el otro dispositivo hizo solo, aunque esa cuenta sea más nueva. Lo demás lo acomoda ponerDeAcuerdo.
+    if (x && y) return huella(x) === antes ? y : antes !== undefined && huella(y) !== antes && aMano(y) > aMano(x) ? y : x;
     return antes !== undefined && huella(x || y) === antes ? null : x || y; // no cambió y falta del otro lado: allá se borró
   };
   return { ...g, items: [...new Set([...deG.keys(), ...deO.keys()])].map(elegir).filter(Boolean) };
+}
+// Lo que un movimiento movió en una plata por estar anotado en su moneda (ver logic/respaldo.js): más si entró (aPlata), menos si salió (dePlata).
+const movioEn = (m, id) => (m?.aPlata?.id === id && Number.isFinite(m.aPlata.n) ? m.aPlata.n : 0) - (m?.dePlata?.id === id && Number.isFinite(m.dePlata.n) ? m.dePlata.n : 0);
+// Una plata y el número de pesos se juntan cada uno por su lado (juntarPlatas, y el más nuevo), pero hay cosas que los mueven de a dos o
+// que dependen de lo que anotó cada dispositivo. Después de juntar, cada plata que alguno cambió se pone de acuerdo con lo demás.
+// Solo con lo que se sabe que cambió un lado desde la última vez (huellas).
+//   1. Lo que salió porque no alcanzaban los pesos (cub) va de a dos: baja la plata y sube el número de pesos (saldo). Por eso la plata
+//      tiene que ser la del lado del que quedó ese número: si quedó de un lado y la plata del otro, se toma el monto de ese lado. Lo que
+//      pasó el otro se acomoda solo: sus gastos están y sus pesos no, así que los pesos quedan abajo y vuelve a salir (cubrir, respaldo.js).
+//   2. Lo anotado en la moneda de esa plata («cena 15 usdt» en el celu sin señal, mientras en la compu se anotaba otra cosa): lo que
+//      anotó el otro lado entra o sale también acá. Así no se pierde ninguna de las dos restas.
+// Lo que alguien escribió a mano en la plata (cuánto hay: desde; «Sumar», metas en dólares: mano) sigue siendo «gana lo más nuevo»: si es
+// más nuevo de este lado, queda esta plata, y lo que cada uno pasó a pesos se corrige con lo anotado en sus gastos (cub), que es menos exacto.
+// Probado con miles de usos al azar en dos y tres dispositivos (tests/vinculo.test.mjs): sin tocar la plata a mano, no se pierde nada.
+function ponerDeAcuerdo(M, L, R, B) {
+  const l = L.get("config|platas"), r = R.get("config|platas"), v = M.get("config|platas");
+  if (!l || !r || !Array.isArray(v?.items)) return;
+  const deL = new Map(itemsDe(l).map((x) => [x.id, x])), deR = new Map(itemsDe(r).map((x) => [x.id, x]));
+  const movs = [...new Set([...L.keys(), ...R.keys()])].filter((k) => k.startsWith("movs|"));
+  // De qué lado quedó el número de pesos (null si es el mismo en los dos, o si no hay).
+  const sl = L.get("config|saldo"), sr = R.get("config|saldo"), sm = M.get("config|saldo");
+  const ladoSaldo = !sm || (sl !== undefined && sr !== undefined && huella(sl) === huella(sr)) ? null : sm === sl ? L : sm === sr ? R : null;
+  let cambio = false;
+  const items = v.items.map((x) => {
+    const xl = deL.get(x?.id), xr = deR.get(x?.id), antes = B["config|platas#" + x?.id];
+    // Sin saber cómo estaba la última vez no se puede saber qué hizo cada lado: queda como salió de juntar. Si ninguno la tocó, tampoco hay
+    // nada que hacer. (Que hayan quedado iguales no alcanza: los dos pueden haber gastado lo mismo.)
+    if (!xl || !xr || x.cosas || !Number.isFinite(x.monto) || antes === undefined || (huella(xl) === antes && huella(xr) === antes)) return x;
+    const [P, Q] = x === xl ? [L, R] : x === xr ? [R, L] : [null, null];
+    if (!P) return x;
+    const xq = x === xl ? xr : xl;
+    // El número de pesos quedó del otro lado. La cuenta parte entonces de la plata de ese lado, que es la que va con ese número, salvo
+    // que de este la persona haya tocado la plata a mano después (ahí manda lo que escribió, y lo que pasó cada uno se corrige con sus sellos).
+    const cruzado = ladoSaldo === Q, sigue = cruzado && !(aMano(x) > aMano(xq));
+    const [base, A, Z] = sigue ? [xq, Q, P] : [x, P, Q]; // base: de dónde sale el número; A: su lado; Z: el otro, del que se rehace lo anotado
+    const desde = base.desde || 0, sirve = (...sellos) => Math.max(0, ...sellos.map((s) => s?.t || 0)) > desde;
+    const paso = (m) => (m?.cub?.id === x.id && Number.isFinite(m.cub.n) && (m.cub.t || 0) > Math.max(desde, sm?.ts || 0) ? m.cub.n : 0);
+    let delta = 0;
+    for (const k of movs) {
+      const a = A.get(k), z = Z.get(k), ha = a === undefined ? undefined : huella(a), hz = z === undefined ? undefined : huella(z);
+      if (ha === hz) continue;
+      if (ha === B[k]) {
+        // Lo cambió solo el otro lado (de este está como la última vez, o no está y tampoco estaba): lo que anotó en esta moneda.
+        if (sirve(z?.aPlata, z?.dePlata, a?.aPlata, a?.dePlata)) delta += movioEn(z, x.id) - movioEn(a, x.id);
+        if (cruzado && !sigue) delta -= paso(z) - paso(a); // y lo que pasó a pesos, que está en el número de pesos y no en esta plata
+      } else if (hz === B[k]) {
+        if (cruzado && !sigue) delta += paso(a) - paso(z); // lo cambió solo este lado: lo que pasó no está en ese número de pesos, vuelve
+      } else {
+        // Lo cambiaron los dos (uno le corrigió el monto y el otro la categoría, o uno lo borró): quedó uno solo, el más nuevo. La plata
+        // de este lado tiene adentro lo que movía su versión; tiene que tener lo que mueve la que quedó.
+        const m = M.get(k);
+        if (sirve(m?.aPlata, m?.dePlata, a?.aPlata, a?.dePlata)) delta += movioEn(m, x.id) - movioEn(a, x.id);
+      }
+    }
+    const monto = Math.max(0, base.monto + delta);
+    if (monto === x.monto) return x;
+    cambio = true;
+    return { ...x, monto, ...(sigue && base.desde !== undefined && { desde: base.desde }) };
+  });
+  if (cambio) M.set("config|platas", { ...v, items });
+}
+// Al restaurar una copia estando conectado, de cada plata manda la copia. Pero lo que se anotó después de esa copia sigue estando (lo que no
+// está en la copia no se borra), y si entró o salió de una plata, el monto de la copia no lo tiene: se rehace encima, así la plata sigue
+// coincidiendo con los movimientos que quedan.
+function sobreLaCopia(M, L, R) {
+  const l = L.get("config|platas"), v = M.get("config|platas");
+  if (!l || !Array.isArray(v?.items)) return;
+  const deL = new Map(itemsDe(l).map((x) => [x.id, x]));
+  const despues = [...R.keys()].filter((k) => k.startsWith("movs|") && !L.has(k) && M.has(k)).map((k) => M.get(k));
+  if (!despues.length) return;
+  let cambio = false;
+  const items = v.items.map((x) => {
+    if (!x || x !== deL.get(x.id) || x.cosas || !Number.isFinite(x.monto)) return x; // solo las que vienen de la copia
+    const delta = despues.reduce((a, m) => a + (Math.max(m?.aPlata?.t || 0, m?.dePlata?.t || 0) > (x.desde || 0) ? movioEn(m, x.id) : 0), 0);
+    if (!delta) return x;
+    cambio = true;
+    return { ...x, monto: Math.max(0, x.monto + delta) };
+  });
+  if (cambio) M.set("config|platas", { ...v, items });
 }
 // Una versión vieja guarda las platas sin lo que no conoce: qué monedas o acciones hay y cuántas (cosas), en qué app (donde) y de qué mercado.
 // La de ahora nunca guarda una cripto sin monedas ni un USDT sin «donde» (aunque sea vacío): si falta, lo borró una vieja, y se toma del otro lado.
@@ -192,6 +275,7 @@ export function juntar(L, R, B, { copia = false, deVieja = false } = {}) {
     if (v !== undefined) M.set(k, v);
   }
   if (deVieja) recuperarDeGrupos(M, L, R);
+  if (copia) sobreLaCopia(M, L, R); else ponerDeAcuerdo(M, L, R, B);
   return M;
 }
 

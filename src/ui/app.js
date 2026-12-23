@@ -9,8 +9,9 @@ import { idsDeTarjeta, esPagoDeTarjeta, porPagar, sinCubrir, comprasPosibles, pa
 import { infoRacha, salvavidasPara, regaloPara, festejoDeHoy } from "../logic/racha.js";
 import { EN_PRUEBA, mandarComentario } from "../logic/buzon.js";
 import { correrFijos, mesDeInicio, infoMeta, moverMeta, restante, movimientoDeFijo, movimientoDePago, mesPendiente, fechaAlConfirmar, posponer, conMesCerrado, DIAS_PARA_VOLVER_A_PREGUNTAR, estadoPresupuestos } from "../logic/plan.js";
-import { limpiar as limpiarPlatas, TIPOS_PLATA, CON_APP, CON_COSAS, clavesDe, enPesos as plataEnPesos, etiquetaDe, siguienteVista, moverVista, alternarVista, colorLibre, quedaCon } from "../logic/platas.js";
-import { acomodar, cubrir, elegir, responderMetas, metaCorregida, porMeta, partida, entraAPlata } from "../logic/respaldo.js";
+import { limpiar as limpiarPlatas, TIPOS_PLATA, MONEDAS_DIV, CON_APP, CON_COSAS, clavesDe, enPesos as plataEnPesos, etiquetaDe, enOtraMoneda, siguienteVista, moverVista, alternarVista, colorLibre, quedaCon } from "../logic/platas.js";
+import { acomodar, cubrir, elegir, responderMetas, metaCorregida, porMeta, partida, plataDe, plataDelMov, porSuMoneda } from "../logic/respaldo.js";
+import { esDivisa, nombreDivisa, pluralDivisa, enDivisa, buscarDivisas, tocaBuscar, divisaEnPesos } from "../logic/divisas.js";
 import { buscarPrecios, juntarPrecios, soloUsados, vencidos, appValida, leerTicker, leerCantidad, textoCantidad } from "../logic/precios.js";
 import { correrCuotas, movsDeCompra, MAX_CUOTAS, primeraCuota } from "../logic/cuotas.js";
 import { abrirBase } from "../data/db.js";
@@ -147,7 +148,7 @@ const tuMesVista = crearVistaTuMes(st, V);
 const { programarVinculo, sincronizarVinculo, vigilarVinculo, prepararVinculo, crearVinculo, unirVinculo, cortarEscucha } =
   crearConexion({ st, base, listasPlan: PLAN, ponerConfig, quitarConfig, ponerDia, ponerItem, quitarItem, quitarMov, guardarGrupo, sincronizarGrupo, mostrarAviso, dibujar, alLlegar: () => preciosAlDia() });
 const { programarAvisos, enviarAvisos, activarAvisos, apagarAvisos, pedirAvisos } = crearAvisos({ st, hoy, ponerConfig, mostrarAviso, dibujar });
-const { grabarVoz, cortarGrabacion, pararGrabacion } = crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio });
+const { grabarVoz, cortarGrabacion, pararGrabacion } = crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio, sinOtrasMonedas });
 const mudanza = crearMudanza({ st, hoy, V, ponerConfig, sincronizarVinculo, unirVinculo, cortarEscucha, apagarAvisos, dibujar, irA, abrir, mostrarAviso });
 // Lo que se guarda (cifrado, si hay PIN) y lo que va en una copia.
 base.leerEstado = () => ({ schemaVersion: VERSION, movs: st.movs, dias: st.dias, presupuestos: st.presupuestos, metas: st.metas, deudas: st.deudas,
@@ -158,10 +159,11 @@ base.onError = () => mostrarAviso("No se pudo guardar el último cambio. Probá 
 const nuevoId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
 
 /* ---------- guardado ---------- */
-function guardarMov(mov) {
+// solo: true si se anotó solo (un fijo, una cuota). Tiene que venir escrito así: en un forEach el segundo dato es el número de orden.
+function guardarMov(mov, solo) {
   marcarTarjeta(mov);
   const i = st.movs.findIndex((x) => x.id === mov.id);
-  acomodarRespaldo(i >= 0 ? st.movs[i] : null, mov);
+  acomodarRespaldo(i >= 0 ? st.movs[i] : null, mov, solo === true);
   if (i >= 0) st.movs[i] = mov; else st.movs.push(mov);
   base.poner("movs", mov);
   programarVinculo();
@@ -229,6 +231,7 @@ function marcarTarjeta(mov) {
 
 /* ---------- la plata de respaldo ---------- */
 // Quien tiene su plata en dólares o USDT elige de cuál sale cuando los pesos no alcanzan, y la app hace esa cuenta sola (ver logic/respaldo.js).
+// Y lo que se anota aclarando la moneda («15 usdt cena», «cena 20 euros») entra o sale de la plata que la persona tiene en esa moneda.
 // Todo lo que guarda o borra un movimiento en este dispositivo pasa por las dos funciones de arriba, y de ahí por acá. Lo que llega de
 // otro dispositivo no: ya viene acomodado.
 const estadoRespaldo = () => ({ saldo: st.cfg.saldo, platas: st.cfg.platas, movs: st.movs, metas: st.metas, dolar: dolarHoy(), precios: st.cfg.precios || {}, hoy });
@@ -243,9 +246,22 @@ function fotoAbierta() {
   return foto;
 }
 for (const ev of ["click", "submit", "keydown", "change"]) document.addEventListener(ev, () => { if (foto) foto.abierta = false; salio = null; fotoAbierta(); }, true);
+// Lo normal es que desde ese toque no haya cambiado nada más: todo vuelve tal cual estaba. Pero en esos segundos pudo llegar algo de otro
+// dispositivo, o la persona pudo apagar una plata o contestar otra pregunta: ahí no se pisa lo de ahora con la foto vieja, se deshace
+// solo lo que ese toque había movido (f.despues: cómo quedaron los pesos y las platas al terminar el toque).
 function volverALaFoto(f) {
-  if (f.saldo !== st.cfg.saldo) { if (f.saldo) ponerSaldo(f.saldo); else quitarConfig("saldo"); }
-  if (f.platas && f.platas !== st.cfg.platas) ponerPlatas(f.platas);
+  const d = f.despues;
+  if (f.saldo !== st.cfg.saldo) {
+    if (!d || d.saldo === st.cfg.saldo || !f.saldo || !d.saldo || !st.cfg.saldo) { if (f.saldo) ponerSaldo(f.saldo); else quitarConfig("saldo"); }
+    else if (f.saldo !== d.saldo) ponerSaldo({ ...st.cfg.saldo, monto: st.cfg.saldo.monto + f.saldo.monto - d.saldo.monto, sumado: Math.max(0, (st.cfg.saldo.sumado || 0) + (f.saldo.sumado || 0) - (d.saldo.sumado || 0)) });
+  }
+  if (f.platas && f.platas !== st.cfg.platas) {
+    if (!d || d.platas === st.cfg.platas) ponerPlatas(f.platas);
+    else if (f.platas !== d.platas) {
+      const era = new Map(limpiarPlatas(f.platas).items.map((x) => [x.id, x])), quedo = new Map(limpiarPlatas(d.platas).items.map((x) => [x.id, x])), p = limpiarPlatas(st.cfg.platas);
+      ponerPlatas({ ...p, items: p.items.map((x) => { const a = era.get(x.id), b = quedo.get(x.id); return a && b && !x.cosas && a.monto !== b.monto ? { ...x, monto: Math.max(0, x.monto + a.monto - b.monto) } : x; }) });
+    }
+  }
 }
 function aplicarRespaldo(r) {
   const cambioSaldo = r.saldo !== st.cfg.saldo, cambioPlatas = r.platas !== st.cfg.platas;
@@ -255,9 +271,14 @@ function aplicarRespaldo(r) {
   if (cambioPlatas) ponerPlatas(r.platas);
   if (r.salio) salio = salio?.id === r.salio.id ? { id: salio.id, n: salio.n + r.salio.n, p: salio.p + r.salio.p } : r.salio;
 }
-function acomodarRespaldo(antes, mov) {
-  if (sinAcomodar || (!antes?.cub && !antes?.aPlata && !limpiarPlatas(st.cfg.platas).respaldo)) return;
-  aplicarRespaldo(acomodar(estadoRespaldo(), antes, mov));
+function acomodarRespaldo(antes, mov, solo = false) {
+  if (sinAcomodar) return;
+  // Sin plata de respaldo solo hay algo que hacer si el movimiento es de una plata: ya lo era, o le toca una por su moneda. Eso lo
+  // decide porSuMoneda, la misma que usa acomodar: así vale igual para uno nuevo que para uno que se corrige («cena 15» que eran US$ 15).
+  const d = porSuMoneda(st.cfg.platas, antes, mov, solo);
+  const deUnaPlata = antes?.cub || antes?.aPlata || antes?.dePlata || d.plata || d.adentro;
+  if (!deUnaPlata && !limpiarPlatas(st.cfg.platas).respaldo) return;
+  aplicarRespaldo(acomodar({ ...estadoRespaldo(), solo }, antes, mov));
 }
 // Lo que no viene de anotar algo: que llegue el precio que faltaba, que la persona elija la plata, que cambie una meta, lo que llega de otro
 // dispositivo. Se mira antes de dibujar: con una plata elegida, los pesos nunca quedan abajo mientras en ella haya de dónde sacar.
@@ -272,11 +293,21 @@ function respaldoAlDia() {
   const r = cubrir(estadoRespaldo());
   if (r) aplicarRespaldo({ saldo: r.saldo, platas: r.platas });
 }
-// Para el cartelito: lo que salió de la plata por lo que se acaba de anotar, o lo que entró a ella.
+// Para el cartelito: lo que salió de una plata por lo que se acaba de anotar, o lo que entró a ella.
 function deLaPlata(mov) {
-  const $ = (id, n) => { const x = limpiarPlatas(st.cfg.platas).items.find((y) => y.id === id); return x ? formatear(n, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar }) : ""; };
-  const entro = mov?.aPlata && $(mov.aPlata.id, mov.aPlata.n), sale = salio && $(salio.id, salio.n);
-  return entro ? "Entraron " + entro : sale ? "Salieron " + sale : "";
+  const plataCon = (id) => limpiarPlatas(st.cfg.platas).items.find((y) => y.id === id);
+  const $ = (x, n) => (x ? formatear(n, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar }) : "");
+  const faltaban = () => { const y = salio && plataCon(salio.id); return y ? ". Salieron " + $(y, salio.n) + " porque faltaban pesos" : ""; };
+  if (mov?.aPlata) { const x = plataCon(mov.aPlata.id); return x ? "Entraron " + $(x, mov.aPlata.n) + faltaban() : ""; }
+  if (mov?.dePlata) {
+    // Se anotó en la moneda de una plata: salió de ahí y no de los pesos. Si ahí había menos, se dice: ese número estaba viejo.
+    const x = plataCon(mov.dePlata.id), n = mov.dePlata.n, pedido = mov.usd ? mov.usd.monto : mov.div?.n || n;
+    if (!x) return "";
+    if (!(n > 0)) return "No salió nada de " + V.deTus(x) + ": ahí tenías 0 anotado. Corregilo en Mis platas";
+    return "Salieron " + $(x, n) + (n < pedido ? ": es todo lo que tenías anotado ahí" : "");
+  }
+  const x = salio && plataCon(salio.id);
+  return x ? "Salieron " + $(x, salio.n) : "";
 }
 
 /* ---------- qué pasó con «Te queda» ---------- */
@@ -289,21 +320,23 @@ function efecto(antes, movs = []) {
   const ahora = teQueda();
   if (ahora === null) return "";
   if (ahora !== antes) return (ahora < 0 ? "Estás abajo " : "Te queda ") + V.plata(Math.abs(ahora));
-  const saldo = saldoEfectivo(st.cfg.saldo, st.movs), porque = movs.map((m) => porQueNoCuenta(saldo, m)).find(Boolean);
+  // Lo que entró o salió de otra plata no se explica acá: el cartelito ya dice de cuál (deLaPlata).
+  const saldo = saldoEfectivo(st.cfg.saldo, st.movs), porque = movs.map((m) => (m.aPlata || m.dePlata ? "" : porQueNoCuenta(saldo, m))).find(Boolean);
   return porque ? "No cambia lo que te queda: " + porque : "";
 }
 const unir = (texto, extra) => (!extra ? texto : texto + (/[.!?]$/.test(texto) ? " " : ". ") + extra);
 
 function mostrarAviso(texto, deshacer) {
   clearTimeout(timerAviso);
+  if (foto?.abierta) foto.despues = { saldo: st.cfg.saldo, platas: st.cfg.platas };
   st.aviso = { texto, deshacer, foto: foto?.abierta ? foto : null };
   timerAviso = setTimeout(() => { st.aviso = null; dibujar(); }, deshacer ? 6000 : 4500);
 }
 
 // Recién cargada tu plata, lo que se anota ese día puede ser de antes: se pregunta, para no restarlo dos veces.
 function preguntarSaldo(movs) {
-  // Lo cobrado en dólares que entra a la plata de respaldo no toca los pesos: no hay nada que preguntar.
-  const ids = movs.filter((m) => !m.aPlata && !entraAPlata(st.cfg.platas, m) && hayQuePreguntar(st.cfg.saldo, m, hoy)).map((m) => m.id);
+  // Lo que entra o sale de otra plata (lo anotado en su moneda) no toca los pesos: no hay nada que preguntar.
+  const ids = movs.filter((m) => !m.aPlata && !m.dePlata && !plataDelMov(st.cfg.platas, m) && hayQuePreguntar(st.cfg.saldo, m, hoy)).map((m) => m.id);
   if (ids.length && st.guiaPaso === null) st.dudaSaldo = { ids };
 }
 
@@ -382,7 +415,7 @@ function cotizar(fecha) {
 }
 function revisarFijos() {
   const { nuevos, cambiados } = correrFijos(st.fijos, st.movs, hoy, cotizar);
-  nuevos.forEach(guardarMov);
+  nuevos.forEach((m) => guardarMov(m, true));
   cambiados.forEach((f) => ponerItem("fijos", f));
   if (nuevos.length === 1) mostrarAviso("Se anotó solo: " + nuevos[0].detalle + " " + V.plata(nuevos[0].monto));
   else if (nuevos.length > 1) mostrarAviso("Se anotaron solos " + nuevos.length + " gastos fijos.");
@@ -391,7 +424,7 @@ function revisarFijos() {
 // Anota las cuotas que ya llegaron a su fecha. Devuelve los movimientos nuevos.
 function revisarCuotas(callado) {
   const { nuevos, cambiadas } = correrCuotas(st.compras, st.movs, hoy, cotizar);
-  nuevos.forEach(guardarMov);
+  nuevos.forEach((m) => guardarMov(m, true));
   cambiadas.forEach((c) => ponerItem("compras", c));
   if (!callado && nuevos.length === 1) mostrarAviso("Se anotó sola: " + nuevos[0].detalle + " " + V.plata(nuevos[0].monto));
   else if (!callado && nuevos.length > 1) mostrarAviso("Se anotaron solas " + nuevos.length + " cuotas.");
@@ -595,7 +628,7 @@ function guardarForm() {
       const d = { ...antes, pagado: antes.pagado + c };
       ponerItem("deudas", d);
       if (mov) { guardarMov(mov); preguntarSaldo([mov]); }
-      mostrarAviso(unir((me ? "Cobraste " : "Pagaste ") + $(c) + (restante(d) ? "" : ". ¡Saldada!"), mov ? efecto(queda0, [mov]) : teQueda() === null ? "" : "No cambia lo que te queda: elegiste no " + (me ? "sumarlo" : "restarlo")),
+      mostrarAviso(unir(unir((me ? "Cobraste " : "Pagaste ") + $(c) + (restante(d) ? "" : ". ¡Saldada!"), mov ? efecto(queda0, [mov]) : teQueda() === null ? "" : "No cambia lo que te queda: elegiste no " + (me ? "sumarlo" : "restarlo")), mov ? deLaPlata(mov) : ""),
         () => { ponerItem("deudas", antes); if (mov) quitarMov(mov.id); st.dudaSaldo = null; });
     }
   } catch (e) {
@@ -1022,7 +1055,7 @@ function actualizarPrecios(forzar = false) {
   });
   return preciosEnCurso;
 }
-const codigoDe = (clave) => { const [q, a, b] = clave.split("|"); return q === "c" ? a.toUpperCase() : b; };
+const codigoDe = (clave) => { const [q, a, b] = clave.split("|"); return q === "c" ? a.toUpperCase() : q === "d" ? pluralDivisa(a) || a : b; };
 const dolarHoy = () => cotizar(hoy)?.valor || 0;
 
 // Guarda lo que se cargó o cambió en una plata. Con monedas o acciones, primero se fija que existan (trae su precio).
@@ -1065,14 +1098,16 @@ async function guardarPlataEd() {
     const v = plataEnPesos(item, dolarHoy(), st.cfg.precios);
     item.moneda = "USD"; item.monto = v && dolarHoy() ? Math.round(v * 100 / dolarHoy()) : 0;
   } else {
-    const c = leerMonto(f.monto, f.moneda === "USD");
+    const c = leerMonto(f.monto, f.moneda !== "ARS");
     if (c === null || c < 0) return fallar("Escribí cuánto tenés con números, por ejemplo 1.200.");
     // Si no tocó el número, queda el que estaba (el de la plata de respaldo puede tener más decimales que los que se ven). Si lo cambió,
     // ese número es lo que hay: lo que la app había movido sola antes ya no se deshace (desde).
-    const igual = !!antes && Math.round(antes.monto) === c;
+    // Cambiarle la moneda es como escribirla de nuevo: 480 euros que pasan a ser 480 reales ya no tienen nada que ver con lo anotado antes.
+    const igual = !!antes && Math.round(antes.monto) === c, otraMoneda = !!antes && antes.moneda !== item.moneda;
     item.monto = igual ? antes.monto : c;
     if (igual) item.fecha = antes.fecha;
-    if (antes && !igual) item.desde = Date.now(); else if (antes?.desde) item.desde = antes.desde;
+    if (antes && (!igual || otraMoneda)) item.desde = Date.now(); else if (antes?.desde) item.desde = antes.desde;
+    if (antes?.mano) item.mano = antes.mano; // cuándo se tocó a mano («Sumar», una meta): lo mira vinculo.js al juntar
   }
   // Mientras se buscaba el precio pudo llegar un cambio de otro dispositivo: se parte de lo de ahora.
   const p = f.antes?.p || limpiarPlatas(st.cfg.platas), nueva = f.antes ? f.antes.nueva : !antes;
@@ -1091,7 +1126,7 @@ function ponerEnPlatas(item) {
 function editarPlata(id, extra = {}) {
   const x = limpiarPlatas(st.cfg.platas).items.find((y) => y.id === id);
   if (!x) return;
-  st.plataEd = { id: x.id, tipo: x.tipo, nombre: x.nombre, moneda: x.moneda, monto: montoEnCampo(x.monto, x.moneda === "USD"), error: "", donde: x.donde || "", mercado: x.mercado || "us",
+  st.plataEd = { id: x.id, tipo: x.tipo, nombre: x.nombre, moneda: x.moneda, monto: montoEnCampo(x.monto, enOtraMoneda(x)), error: "", donde: x.donde || "", mercado: x.mercado || "us",
     cosas: x.cosas?.length ? x.cosas.map((c) => ({ t: c.t, n: textoCantidad(c.n, true) })) : [{ t: "", n: "" }], mueve: "", pesos: "", ...extra };
   abrir("plataEd");
 }
@@ -1099,9 +1134,10 @@ function editarPlata(id, extra = {}) {
 // Si en la misma frase había algo más («… y gasté 20000 en nafta»), eso queda escrito en Inicio para anotarlo después.
 function abrirCambio({ cambio: { que, monto, pesos }, resto }) {
   st.quedaEscrito = resto;
-  const items = limpiarPlatas(st.cfg.platas).items.filter((x) => x.moneda === "USD" && !x.cosas), x = items.find((y) => y.tipo === que) || (que === "usd" ? items[0] : null);
+  const solas = limpiarPlatas(st.cfg.platas).items.filter((x) => !x.cosas), items = solas.filter((x) => x.moneda === "USD");
+  const x = esDivisa(que) ? solas.find((y) => y.tipo === "div" && y.moneda === que) : items.find((y) => y.tipo === que) || (que === "usd" ? items[0] : null);
   if (!x) {
-    mostrarAviso("Cambiar dólares o USDT a pesos no es un gasto ni un ingreso. Sumá acá los que tenés y, desde ahí, tocá «Pasar a pesos».");
+    mostrarAviso("Cambiar " + (esDivisa(que) ? pluralDivisa(que) : "dólares o USDT") + " a pesos no es un gasto ni un ingreso. Sumá acá los que tenés y, desde ahí, tocá «Pasar a pesos».");
     abrir("platas"); return;
   }
   // El número puede ser el total («a 75000») o a cuánto se los pagaron («a 1500»): se mira cuál se parece al precio de hoy.
@@ -1372,14 +1408,48 @@ raiz.addEventListener("submit", async (e) => {
   st.error = ""; st.dudaMonto = null; st.dudaCat = null;
   const cambio = leerCambioYResto(txt);
   if (cambio) { abrirCambio(cambio); return dibujar(); }
-  const varios = leerVarios(txt, st.cfg.categorias, aprendidas);
+  let varios = leerVarios(txt, st.cfg.categorias, aprendidas), uno = p;
+  // Lo escrito en otra moneda («20 euros cena») se pasa a pesos antes de seguir. Si no se puede traer su valor, no se anota nada.
+  if ((varios.length > 1 ? varios : uno ? [uno] : []).some((x) => esDivisa(x.moneda))) {
+    const r = await sinOtrasMonedas(varios.length > 1 ? varios : [uno]);
+    if (r.falta) { st.error = "No pude traer el valor del " + nombreDivisa(r.falta) + ". Probá de nuevo con internet, o escribilo en pesos."; st.quedaEscrito = txt; return dibujar(); }
+    if (varios.length > 1) varios = r; else uno = r[0];
+  }
   if (varios.length > 1) { st.varios = { items: varios, texto: txt, voz: false, editando: null, error: "" }; abrir("revisar"); return dibujar(); }
   // Sin monto: se abre la hoja con lo que escribió, para que solo ponga cuánto fue.
-  if (!p) return abrirHoja(leerSinMonto(txt, st.cfg.categorias, aprendidas));
-  if (p.opciones) { st.dudaMonto = { p, texto: txt }; return dibujar(); }
-  anotarRapido(p);
+  if (!uno) return abrirHoja(leerSinMonto(txt, st.cfg.categorias, aprendidas));
+  if (uno.opciones) { st.dudaMonto = { p: uno, texto: txt }; return dibujar(); }
+  anotarRapido(uno);
   dibujar();
 });
+
+// Lo que se escribió o se dijo en otra moneda (euros, reales, pesos chilenos o uruguayos) pasa a pesos con la cotización del día, y lo
+// original queda entre paréntesis en el detalle: «Cena (€ 20)». La cuenta está en logic/divisas.js. Devuelve la lista con todo en pesos
+// o en dólares, o { falta: "EUR" } si no hay con qué hacer la cuenta (sin internet y sin un valor guardado).
+// Cada uno lleva además lo original (div: { m: "EUR", n }): si la persona tiene una plata en esa moneda, sale de ahí y no de sus pesos
+// (logic/respaldo.js). Ahí los pesos son solo para Resumen, así que si no llega la cotización alcanza con el último precio de esa plata.
+async function sinOtrasMonedas(items) {
+  const otras = [...new Set(items.filter((x) => esDivisa(x.moneda)).map((x) => x.moneda))];
+  if (!otras.length) return items;
+  if (otras.some((m) => tocaBuscar(st.cfg.divisas, m)) && navigator.onLine !== false) {
+    // Puede tardar unos segundos: que se vea que está haciendo algo.
+    mostrarAviso("Busco a cuánto está el " + nombreDivisa(otras[0]) + "…"); dibujar();
+    const d = await buscarDivisas();
+    if (d) ponerConfig("divisas", d);
+    st.aviso = null;
+  }
+  const out = [];
+  for (const x of items) {
+    if (!esDivisa(x.moneda)) { out.push(x); continue; }
+    const suya = plataDe(st.cfg.platas, x.moneda), enSuPlata = suya ? plataEnPesos({ ...suya, monto: x.monto }, dolarHoy(), st.cfg.precios) : null;
+    const pesos = divisaEnPesos(x.monto, x.moneda, st.cfg.divisas, dolarHoy()) ?? (enSuPlata > 0 ? Math.max(100, Math.round(enSuPlata / 100) * 100) : null);
+    if (pesos === null) return { falta: x.moneda };
+    const { moneda, opciones, ...resto } = x;
+    // (Comprar o guardar esa moneda, «compré 100 euros», no es gastarla: sin div, así no sale de la plata en euros.)
+    out.push({ ...resto, monto: pesos, detalle: ((x.detalle || "") + " (" + enDivisa(x.monto, x.moneda) + ")").trim(), ...(!x.deLaMoneda && { div: { m: x.moneda, n: x.monto } }) });
+  }
+  return out;
+}
 
 /* ---------- la guía de la primera vez ---------- */
 const guiaVisible = () => st.guiaPaso !== null && st.pantalla === "inicio" && !st.hoja && !st.dudaMonto && !st.dudaCat && !st.ayuda;
@@ -1432,9 +1502,11 @@ function anotarVarios() {
   if (r.items.some((x) => x.moneda === "USD") && !dolar) { r.error = "Falta el valor del dólar. Cargalo en Ajustes › Dólar."; return false; }
   const antes = infoRacha(st.movs, st.dias, hoy), ahora = Date.now();
   const olvidar = r.items.filter((x) => x.ensenar).map((x) => aprender(x.detalle, x.categoria));
-  const movs = r.items.map(({ moneda, revisar, ensenar, ...p }, i) => {
-    const mov = { id: nuevoId(), ...p, medio: p.medio || "", fecha: hoy, ts: ahora + i, mod: ahora };
-    if (moneda === "USD") { mov.usd = { monto: p.monto, valor: dolar.valor, fecha: dolar.fecha, tipo: dolar.tipo, fuente: dolar.fuente, estimado: dolar.estimado }; mov.monto = aPesos(p.monto, dolar.valor); }
+  // en: si se dijo «usdt» o «usdc» (queda en usd.en: de eso depende de qué plata sale; ver logic/respaldo.js).
+  // deLaMoneda: es comprar o guardar esa moneda, no gastarla (queda como sinPlata: no sale de la plata de esa moneda).
+  const movs = r.items.map(({ moneda, revisar, ensenar, en, deLaMoneda, ...p }, i) => {
+    const mov = { id: nuevoId(), ...p, medio: p.medio || "", fecha: hoy, ts: ahora + i, mod: ahora, ...(deLaMoneda && { sinPlata: true }) };
+    if (moneda === "USD") { mov.usd = { monto: p.monto, valor: dolar.valor, fecha: dolar.fecha, tipo: dolar.tipo, fuente: dolar.fuente, estimado: dolar.estimado, ...(en && { en }) }; mov.monto = aPesos(p.monto, dolar.valor); }
     return mov;
   });
   movs.forEach(guardarMov);
@@ -1442,19 +1514,21 @@ function anotarVarios() {
   st.mes = hoy.slice(0, 7);
   st.varios = null;
   const soloGastos = movs.every((m) => m.tipo === "gasto");
-  mostrarAviso(movs.length === 1 ? "Anotado" : "Anoté " + movs.length + (soloGastos ? " gastos" : " movimientos"), () => { movs.forEach((m) => quitarMov(m.id)); olvidar.forEach((f) => f()); });
+  // Si algo entró o salió de otra plata (lo anotado en su moneda, o lo que faltó en pesos), se dice de cuál.
+  const dePlatas = [...new Set(movs.map(deLaPlata).filter(Boolean))].slice(0, 2).join(". ");
+  mostrarAviso(unir(movs.length === 1 ? "Anotado" : "Anoté " + movs.length + (soloGastos ? " gastos" : " movimientos"), dePlatas), () => { movs.forEach((m) => quitarMov(m.id)); olvidar.forEach((f) => f()); });
   revisarFestejo(antes);
   avisarPresupuesto();
   return true;
 }
 
 // Guarda lo escrito en Inicio. Si no se supo la categoría, pregunta y la próxima vez ya la sabe.
-function anotarRapido({ opciones, moneda, ...p }) {
-  const mov = { id: nuevoId(), ...p, medio: p.medio || "", fecha: hoy, ts: Date.now(), mod: Date.now() };
+function anotarRapido({ opciones, moneda, en, deLaMoneda, ...p }) {
+  const mov = { id: nuevoId(), ...p, medio: p.medio || "", fecha: hoy, ts: Date.now(), mod: Date.now(), ...(deLaMoneda && { sinPlata: true }) };
   if (moneda === "USD") {
     const c = cotizar(hoy);
-    if (!c) return abrirHoja({ ...p, expr: enTeclado(p.monto), moneda: "USD", error: "Falta el valor del dólar. Cargalo en Ajustes › Dólar." });
-    mov.usd = { monto: p.monto, valor: c.valor, fecha: c.fecha, tipo: c.tipo, fuente: c.fuente, estimado: c.estimado };
+    if (!c) return abrirHoja({ ...p, en, sinPlata: deLaMoneda, expr: enTeclado(p.monto), moneda: "USD", error: "Falta el valor del dólar. Cargalo en Ajustes › Dólar." });
+    mov.usd = { monto: p.monto, valor: c.valor, fecha: c.fecha, tipo: c.tipo, fuente: c.fuente, estimado: c.estimado, ...(en && { en }) };
     mov.monto = aPesos(p.monto, c.valor);
   }
   anotar(mov);
@@ -1547,7 +1621,7 @@ raiz.addEventListener("click", (e) => {
       // Una cuota se cambia desde su compra, así todas quedan parejas.
       if (x.cuota && st.compras.some((c) => c.id === x.cuota.compra)) { abrirForm("compra", x.cuota.compra); break; }
       const m = x.usd ? x.usd.monto : x.monto;
-      return abrirHoja({ modo: "editar", id: x.id, tipo: x.tipo, moneda: x.usd ? "USD" : "ARS", expr: enTeclado(m), tocada: false, centavos: m, categoria: x.categoria, medio: x.medio, fecha: x.fecha, detalle: x.detalle });
+      return abrirHoja({ modo: "editar", id: x.id, tipo: x.tipo, moneda: x.usd ? "USD" : "ARS", en: x.usd?.en, sinPlata: x.sinPlata, expr: enTeclado(m), tocada: false, centavos: m, categoria: x.categoria, medio: x.medio, fecha: x.fecha, detalle: x.detalle });
     }
     case "filtro": st.filtro.tipo = v; break;
     case "quitarEjemplo":
@@ -1863,6 +1937,7 @@ raiz.addEventListener("click", (e) => {
       }
       return;
     case "instalarLuego": ponerConfig("instalarVisto", hoy); break; // se vuelve a ofrecer a la semana
+    case "verPasos": st.pasosVistos = true; scrollTo(0, 0); break;
     case "yaLaAgregue": irA("yaInstalada"); break;
     case "seguirSinInstalar":
       st.ayuda = "";
@@ -1954,7 +2029,7 @@ raiz.addEventListener("click", (e) => {
     case "pagarDeuda": abrirForm("pago", v); break;
     case "verSaldadas": st.verSaldadas = !st.verSaldadas; break;
     case "dudaMontoSel": { const { p } = st.dudaMonto; st.dudaMonto = null; anotarRapido({ ...p, monto: +v }); break; }
-    case "dudaMontoOtro": { const { p } = st.dudaMonto; st.dudaMonto = null; return abrirHoja({ tipo: p.tipo, detalle: p.detalle, categoria: p.categoria, moneda: p.moneda || "ARS" }); }
+    case "dudaMontoOtro": { const { p } = st.dudaMonto; st.dudaMonto = null; return abrirHoja({ tipo: p.tipo, detalle: p.detalle, categoria: p.categoria, moneda: p.moneda || "ARS", en: p.en, sinPlata: p.deLaMoneda }); }
     case "dudaMontoNo": st.dudaMonto = null; break;
     case "dudaCatSel": {
       const m = st.movs.find((x) => x.id === st.dudaCat.id);
@@ -2074,21 +2149,27 @@ raiz.addEventListener("click", (e) => {
     case "plataNueva": {
       const [tipo, nombre, moneda] = TIPOS_PLATA.find((t) => t[0] === v);
       // La app de cripto que ya usa para el dólar es la más probable.
-      st.plataEd = { id: null, tipo, nombre: tipo === "otra" ? "" : tipo === "cripto" ? "Cripto" : nombre, moneda, monto: "", error: "", donde: appDe(st.cfg.dolar.tipo), mercado: "us", cosas: [{ t: "", n: "" }], mueve: "", pesos: "" };
+      st.plataEd = { id: null, tipo, nombre: tipo === "otra" ? "" : tipo === "cripto" ? "Cripto" : tipo === "div" ? MONEDAS_DIV[0][1] : nombre, moneda, monto: "", error: "", donde: appDe(st.cfg.dolar.tipo), mercado: "us", cosas: [{ t: "", n: "" }], mueve: "", pesos: "" };
       abrir("plataEd"); break;
     }
     case "plataEditar": {
       editarPlata(v); break;
     }
-    case "plataMoneda": st.plataEd.moneda = v; break;
+    case "plataMoneda": {
+      // En «Euros u otra moneda» el nombre acompaña a la moneda mientras la persona no le haya puesto uno propio.
+      const f = st.plataEd, nombres = MONEDAS_DIV.map((m) => m[1]);
+      if (f.tipo === "div" && (!f.nombre.trim() || nombres.includes(f.nombre.trim()))) f.nombre = MONEDAS_DIV.find((m) => m[0] === v)?.[1] || f.nombre;
+      f.moneda = v; f.error = ""; break;
+    }
     case "actualizarPrecios": actualizarPrecios(true); return;
     case "platMercado": st.plataEd.mercado = v; st.plataEd.error = ""; break;
     case "platSumarCosa": st.plataEd.cosas.push({ t: "", n: "" }); dibujar(); raiz.querySelector(`[data-act=platCosa][data-k=t][data-i="${st.plataEd.cosas.length - 1}"]`)?.focus(); return;
     case "platQuitarCosa": st.plataEd.cosas.splice(+v, 1); st.plataEd.error = ""; break;
     case "plataSumar": case "plataAPesos": {
-      const f = st.plataEd, p = limpiarPlatas(st.cfg.platas), x = p.items.find((y) => y.id === f.id), c = leerMonto(f.mueve, x?.moneda === "USD");
+      const f = st.plataEd, p = limpiarPlatas(st.cfg.platas), x = p.items.find((y) => y.id === f.id), c = leerMonto(f.mueve, !!x && enOtraMoneda(x));
       if (!x || x.cosas) break;
-      const $ = (n) => formatear(n, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar }), conMonto = (n) => ponerPlatas({ ...p, items: p.items.map((y) => (y.id === x.id ? { ...y, monto: n, fecha: hoy } : y)) });
+      // «Sumar» lo hace la persona a mano: queda marcado (mano) para que al juntar con otro dispositivo no lo pise la cuenta del otro.
+      const $ = (n) => formatear(n, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar }), conMonto = (n) => ponerPlatas({ ...p, items: p.items.map((y) => (y.id === x.id ? { ...y, monto: n, fecha: hoy, ...(act === "plataSumar" && { mano: Date.now() }) } : y)) });
       if (!c || c < 0) { f.errorMueve = "Poné cuánto, por ejemplo 100."; break; }
       if (act === "plataSumar") {
         conMonto(x.monto + c);
@@ -2097,7 +2178,7 @@ raiz.addEventListener("click", (e) => {
       }
       if (c > x.monto) { f.errorMueve = "Es más de lo que tenés (" + $(x.monto) + ")."; break; }
       const escrito = (f.pesos || "").trim(), vale = plataEnPesos({ ...x, monto: c }, dolarHoy(), st.cfg.precios);
-      const pesos = escrito ? leerMonto(escrito) : x.moneda === "USD" ? vale && Math.round(vale / 100) * 100 : c;
+      const pesos = escrito ? leerMonto(escrito) : enOtraMoneda(x) ? vale && Math.round(vale / 100) * 100 : c;
       if (!pesos || pesos < 0) { f.errorMueve = "Poné cuántos pesos te dieron."; break; }
       // Pasar a pesos no es un ingreso: esa plata ya era de la persona. Baja de acá y sube lo que le queda (sumarPesos, saldo.js).
       const saldoAntes = st.cfg.saldo, r = sumarPesos(st.cfg.saldo, st.movs, st.metas, pesos, hoy);
@@ -2192,8 +2273,9 @@ raiz.addEventListener("click", (e) => {
       if (!st.dias.some((d) => d.fecha === mov.fecha)) ponerDia({ fecha: mov.fecha, anoto: true });
       if (!st.movs.some((x) => x.id === mov.id)) guardarMov(mov);
       ponerItem("fijos", conMesCerrado(f, mes));
-      if (duda && st.guiaPaso === null) st.dudaSaldo = { ids: [mov.id] }; else preguntarSaldo([mov]);
-      mostrarAviso(unir((f.tipo === "ingreso" ? "Anotado: cobraste " : "Anotado: pagaste ") + f.nombre + " " + V.plata(mov.monto), teQueda() !== queda0 ? "" : efecto(queda0, [mov])), () => { quitarMov(mov.id); ponerItem("fijos", f); st.dudaSaldo = null; });
+      // Si entró o salió de otra plata (está en su moneda), no tocó los pesos: no hay nada que preguntar sobre ellos.
+      if (mov.aPlata || mov.dePlata) st.dudaSaldo = null; else if (duda && st.guiaPaso === null) st.dudaSaldo = { ids: [mov.id] }; else preguntarSaldo([mov]);
+      mostrarAviso(unir(unir((f.tipo === "ingreso" ? "Anotado: cobraste " : "Anotado: pagaste ") + f.nombre + " " + V.plata(mov.monto), teQueda() !== queda0 ? "" : efecto(queda0, [mov])), deLaPlata(mov)), () => { quitarMov(mov.id); ponerItem("fijos", f); st.dudaSaldo = null; });
       break;
     }
     case "posponerFijo": {
@@ -2340,7 +2422,7 @@ raiz.addEventListener("click", (e) => {
         break;
       }
       const anterior = s.modo === "editar" ? st.movs.find((x) => x.id === s.id) : null;
-      const mov = { id: s.id || nuevoId(), tipo: s.tipo, monto: total, detalle: s.detalle.trim(), categoria: s.categoria, medio: s.medio, fecha: s.fecha, ts: anterior?.ts || Date.now(), mod: Date.now() };
+      const mov = { id: s.id || nuevoId(), tipo: s.tipo, monto: total, detalle: s.detalle.trim(), categoria: s.categoria, medio: s.medio, fecha: s.fecha, ts: anterior?.ts || Date.now(), mod: Date.now(), ...(s.sinPlata && { sinPlata: true }) };
       if (s.moneda === "USD") {
         // Se guarda el monto en dólares, la cotización usada (fecha y fuente) y el monto en pesos.
         // Al corregir otra cosa (la categoría, el detalle), los pesos quedan como se anotaron: con el dólar de ese momento.
@@ -2348,7 +2430,7 @@ raiz.addEventListener("click", (e) => {
         const d = st.cfg.dolar, c = igual ? anterior.usd : dolarElegido(d, d.conversion === "hoy" ? hoy : s.fecha, st.cotizaciones);
         if (!c) { s.error = "Falta el valor del dólar. Cargalo en Ajustes › Dólar."; break; }
         mov.monto = igual ? anterior.monto : aPesos(total, c.valor);
-        mov.usd = igual ? anterior.usd : { monto: total, valor: c.valor, fecha: c.fecha, tipo: d.tipo, fuente: c.fuente, estimado: c.estimado };
+        mov.usd = igual ? anterior.usd : { monto: total, valor: c.valor, fecha: c.fecha, tipo: d.tipo, fuente: c.fuente, estimado: c.estimado, ...((s.en === "usdt" || s.en === "usdc") && { en: s.en }) };
       }
       // Si corrige la categoría de algo, o la elige a mano al anotar, la próxima vez ya la sabe.
       const enseno = mov.detalle && (anterior ? anterior.categoria !== mov.categoria : s.catTocada);
@@ -2363,7 +2445,8 @@ raiz.addEventListener("click", (e) => {
         const mismoMonto = fijo.tipo === "ingreso" && s.moneda === (fijo.moneda === "USD" ? "USD" : "ARS");
         const deshacerMov = st.aviso.deshacer;
         ponerItem("fijos", { ...conMesCerrado(fijo, s.desdeFijoMes || hoy.slice(0, 7)), ...(mismoMonto && { monto: total }) });
-        if (s.desdeFijoDuda && st.guiaPaso === null && !st.dudaSaldo) st.dudaSaldo = { ids: [mov.id] };
+        // (Si entró o salió de otra plata no tocó los pesos: no hay nada que preguntar sobre ellos.)
+        if (s.desdeFijoDuda && st.guiaPaso === null && !st.dudaSaldo && !mov.aPlata && !mov.dePlata) st.dudaSaldo = { ids: [mov.id] };
         mostrarAviso(st.aviso.texto, () => { deshacerMov(); ponerItem("fijos", fijo); st.dudaSaldo = null; });
       }
       // Desde «Mi plata», al guardar se vuelve atrás para ver cómo cambió el número.

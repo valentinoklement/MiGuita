@@ -3,29 +3,38 @@
 //   respaldo: de cuál sale la plata cuando los pesos no alcanzan (el id de una en dólares; "" si la persona dijo que de ninguna; sin el dato,
 //             todavía no se le preguntó). porPreguntar: dólares guardados en metas de los que falta saber si están dentro de esa plata.
 //             metasVistas: ya se eligió una vez (lo guardado hasta ese momento ya se preguntó). Ver respaldo.js.
-//   item: { id, tipo: "usd"|"usdt"|"usdc"|"cripto"|"acc"|"inv"|"otra", nombre, moneda: "USD"|"ARS", monto (centavos), color (0 a 5), fecha "AAAA-MM-DD" (cuándo cambió el monto),
+//   item: { id, tipo: "usd"|"usdt"|"usdc"|"div"|"cripto"|"acc"|"inv"|"otra", nombre, moneda: "USD"|"ARS" (en "div": "EUR"|"BRL"|"CLP"|"UYU"), monto (centavos), color (0 a 5), fecha "AAAA-MM-DD" (cuándo cambió el monto),
 //           donde?: la app donde está (usdt, usdc, cripto; ver APPS en precios.js), mercado?: "us"|"cedear"|"ar" (acc),
 //           cosas?: [{ t: "BTC", n: 0.015 }] (cripto y acc: qué hay y cuánto; ahí monto es solo lo que valía al guardar, para los dispositivos con una versión vieja),
 //           desde?: cuándo la persona escribió a mano cuánto hay (lo que la app había movido sola antes de eso ya no se deshace) }
 // El monto de una plata de respaldo puede tener más de dos decimales: lo que sale de ella es justo lo que faltaba en pesos, al precio de ese momento.
 // Lo que hay lo pone la persona; lo que vale en pesos lo dice el precio del día (cfg.precios, ver precios.js): el de su app para cripto, el del mercado para acciones.
-// Los montos se actualizan a mano, salvo el de la plata de respaldo. "pesos" (los pesos, que se mueven con lo que anotás) y "total" (todo junto:
+// Los montos se actualizan a mano, salvo el de la plata de respaldo y lo que se anota en la moneda de una plata («15 usdt cena», «cena 20 euros»:
+// entra o sale de ahí; ver respaldo.js). "pesos" (los pesos, que se mueven con lo que anotás) y "total" (todo junto:
 // es el «Te queda» cuando hay más de una plata) no son items: siempre están en la lista.
 // cfg.vistaPlata (de cada dispositivo) es la última que quedó a la vista.
 import { aPesos } from "./dolar.js";
-import { claveCripto, claveAccion, appValida, mercadoValido, leerTicker, MERCADOS } from "./precios.js";
+import { claveCripto, claveAccion, claveDivisa, appValida, mercadoValido, leerTicker, MERCADOS } from "./precios.js";
+import { DIVISAS, esDivisa, pluralDivisa } from "./divisas.js";
 
-export const TIPOS_PLATA = [["usd", "Dólares", "USD"], ["usdt", "USDT", "USD"], ["usdc", "USDC", "USD"], ["cripto", "Otras cripto", "USD"], ["acc", "Acciones", "USD"], ["inv", "Inversiones", "ARS"], ["otra", "Otra", "ARS"]];
+// "div": euros, reales, pesos chilenos o uruguayos (las monedas de divisas.js). Es un número en esa moneda; lo que vale lo dice su precio del día.
+export const TIPOS_PLATA = [["usd", "Dólares", "USD"], ["usdt", "USDT", "USD"], ["usdc", "USDC", "USD"], ["div", "Euros u otra moneda", "EUR"], ["cripto", "Otras cripto", "USD"], ["acc", "Acciones", "USD"], ["inv", "Inversiones", "ARS"], ["otra", "Otra", "ARS"]];
+// Las monedas de una plata "div", para elegir: [["EUR", "Euros"], ...].
+export const MONEDAS_DIV = Object.keys(DIVISAS).map((m) => [m, pluralDivisa(m)[0].toUpperCase() + pluralDivisa(m).slice(1)]);
 export const CON_APP = ["usdt", "usdc", "cripto"], CON_COSAS = ["cripto", "acc"], MAX_COSAS = 30;
 // De cuáles puede salir sola la plata cuando los pesos no alcanzan: las que son un solo número en dólares.
 export const PUEDE_RESPALDAR = ["usd", "usdt", "usdc"];
-const COLOR_DE = { usd: 0, usdt: 1, usdc: 2, inv: 3, otra: 4, cripto: 5, acc: 3 };
+const COLOR_DE = { usd: 0, usdt: 1, usdc: 2, inv: 3, otra: 4, cripto: 5, acc: 3, div: 4 };
 const CANT_COLORES = 6;
 const ETIQUETAS = { usd: "US$ ", usdt: "USDT ", usdc: "USDC " };
 const LETRAS = { usd: "US$", usdt: "₮", usdc: "US$", inv: "%", cripto: "₿", acc: "%" };
+const LETRAS_DIV = { EUR: "€", BRL: "R$" };
 
-export const etiquetaDe = (x) => (x.moneda === "USD" ? ETIQUETAS[x.tipo] || "US$ " : "$");
-export const letraDe = (x) => LETRAS[x.tipo] || (x.moneda === "USD" ? "US$" : "$");
+// ¿Está en otra moneda que no son pesos? Ahí los montos se escriben con el punto para los centavos, como en dólares.
+export const enOtraMoneda = (x) => x.moneda !== "ARS";
+const suya = (tabla, k) => (typeof k === "string" && Object.hasOwn(tabla, k) ? tabla[k] : "");
+export const etiquetaDe = (x) => (esDivisa(x.moneda) ? DIVISAS[x.moneda][0] : x.moneda === "USD" ? suya(ETIQUETAS, x.tipo) || "US$ " : "$");
+export const letraDe = (x) => (esDivisa(x.moneda) ? suya(LETRAS_DIV, x.moneda) || "$" : suya(LETRAS, x.tipo) || (x.moneda === "USD" ? "US$" : "$"));
 
 function limpiarCosas(cosas, tipo) {
   const r = [];
@@ -37,8 +46,9 @@ function limpiarCosas(cosas, tipo) {
 }
 // Puede venir de otro dispositivo o de una copia vieja: nunca se confía en que esté completa.
 export function limpiar(p) {
-  const items = (Array.isArray(p?.items) ? p.items : []).filter((x) => x && typeof x.id === "string" && x.id !== "total" && x.id !== "pesos" && Number.isFinite(x.monto))
-    .map((x) => ({ ...x, moneda: x.moneda === "USD" ? "USD" : "ARS", nombre: String(x.nombre ?? "").slice(0, 24), color: Number.isInteger(x.color) ? ((x.color % CANT_COLORES) + CANT_COLORES) % CANT_COLORES : 0 }));
+  // Una plata en otra moneda sin una moneda que se conozca no se puede mostrar ni sumar: no entra.
+  const items = (Array.isArray(p?.items) ? p.items : []).filter((x) => x && typeof x.id === "string" && x.id !== "total" && x.id !== "pesos" && Number.isFinite(x.monto) && (x.tipo !== "div" || esDivisa(x.moneda)))
+    .map((x) => ({ ...x, moneda: x.tipo === "div" ? x.moneda : x.moneda === "USD" ? "USD" : "ARS", nombre: String(x.nombre ?? "").slice(0, 24), color: Number.isInteger(x.color) ? ((x.color % CANT_COLORES) + CANT_COLORES) % CANT_COLORES : 0 }));
   for (const x of items) {
     if (CON_APP.includes(x.tipo)) x.donde = appValida(x.donde); else delete x.donde;
     if (x.tipo === "acc") x.mercado = mercadoValido(x.mercado); else delete x.mercado;
@@ -73,8 +83,10 @@ export function siguienteVista(vs, guardada) {
 
 /* ---------- cuánto vale ---------- */
 // La clave del precio de cada cosa que hay en una plata (ver precios.js).
-const claveDe = (x, t) => (x.tipo === "acc" ? claveAccion(x.mercado, t) : claveCripto(t, x.donde));
-export const clavesDe = (p) => [...new Set(limpiar(p).items.flatMap((x) => (x.cosas ? x.cosas.map((c) => claveDe(x, c.t)) : x.tipo === "usdt" || x.tipo === "usdc" ? [claveCripto(x.tipo, x.donde)] : [])))];
+const claveDe = (x, t) => (x.tipo === "acc" ? claveAccion(x.mercado, t) : x.tipo === "div" ? claveDivisa(t) : claveCripto(t, x.donde));
+// Las que son un solo número y tienen precio propio: USDT y USDC (el de su app) y las otras monedas. Devuelve con qué código se busca, o "".
+const codigoDe = (x) => (x.cosas ? "" : x.tipo === "usdt" || x.tipo === "usdc" ? x.tipo : x.tipo === "div" ? x.moneda : "");
+export const clavesDe = (p) => [...new Set(limpiar(p).items.flatMap((x) => (x.cosas ? x.cosas.map((c) => claveDe(x, c.t)) : codigoDe(x) ? [claveDe(x, codigoDe(x))] : [])))];
 // Lo que vale una cosa en pesos (centavos) o null. cual: "v" el precio de ahora, "a" el del último día anterior.
 function valorCosa(x, c, dolar, precios, cual) {
   const p = precios?.[claveDe(x, c.t)], v = cual === "a" ? p?.a?.v : p?.v, d = cual === "a" ? p?.a?.d : dolar; // lo de ayer, con el dólar de ayer
@@ -87,6 +99,8 @@ export const detalleDe = (x, dolar, precios) => (x.cosas || []).map((c) => ({ ..
 // En pesos, o null si no hay ningún precio. Si falta alguno, es la suma de los que hay, y la pantalla dice cuál falta (sinPrecio).
 export function enPesos(x, dolar, precios = {}, cual = "v") {
   if (x.cosas) { const vs = x.cosas.map((c) => valorCosa(x, c, dolar, precios, cual)).filter((v) => v !== null); return vs.length || !x.cosas.length ? vs.reduce((a, v) => a + v, 0) : null; }
+  // Euros, reales…: su precio está en dólares y se pasa a pesos con el dólar elegido. Sin ese precio no hay con qué.
+  if (x.tipo === "div") return valorCosa(x, { t: x.moneda, n: x.monto / 100 }, dolar, precios, cual);
   if (x.tipo === "usdt" || x.tipo === "usdc") {
     const v = valorCosa(x, { t: x.tipo, n: x.monto / 100 }, dolar, precios, cual);
     if (v !== null || cual === "a") return v;
@@ -98,12 +112,12 @@ export function cambioDe(x, dolar, precios) {
   // Solo si de todo hay precio de ahora y de antes: si no, se compararían cosas distintas.
   if ((x.cosas || []).some((c) => valorCosa(x, c, dolar, precios) === null || valorCosa(x, c, dolar, precios, "a") === null)) return null;
   const ahora = enPesos(x, dolar, precios), antes = enPesos(x, dolar, precios, "a");
-  if (!(x.cosas || x.tipo === "usdt" || x.tipo === "usdc") || ahora === null || !(antes > 0)) return null;
-  const fecha = (x.cosas || [{ t: x.tipo }]).map((c) => precios[claveDe(x, c.t)].a.f).sort()[0];
+  if (!(x.cosas || codigoDe(x)) || ahora === null || !(antes > 0)) return null;
+  const fecha = (x.cosas || [{ t: codigoDe(x) }]).map((c) => precios[claveDe(x, c.t)].a.f).sort()[0];
   return { pesos: ahora - antes, parte: (ahora - antes) / antes, fecha };
 }
 // La app que dio el precio («Belo»), o "" si se usó el del medio de todas.
-export const appDelPrecio = (x, precios) => { const p = precios?.[x.cosas ? claveDe(x, x.cosas[0]?.t || "") : claveDe(x, x.tipo)]; return p ? p.de || "" : null; };
+export const appDelPrecio = (x, precios) => { const p = x.tipo === "div" ? null : precios?.[x.cosas ? claveDe(x, x.cosas[0]?.t || "") : claveDe(x, x.tipo)]; return p ? p.de || "" : null; };
 export const nombreMercado = (m) => MERCADOS.find((x) => x[0] === m)?.[1] || "";
 
 // Todo junto: suma lo que está prendido, igual a lo que se ve en cada puntito. usar: el número de pesos.
@@ -116,7 +130,9 @@ export function totalDe(p, usar, dolar, precios = {}) {
     if (ocultas.includes(x.id)) continue;
     const v = enPesos(x, dolar, precios);
     if (v !== null) pesos += v;
-    if (x.cosas && (dolar || x.mercado !== "us")) faltan.push(...sinPrecio(x, dolar, precios)); else if (v === null) sinDolar = true;
+    if (x.cosas && (dolar || x.mercado !== "us")) faltan.push(...sinPrecio(x, dolar, precios));
+    else if (v === null && x.tipo === "div" && dolar) faltan.push(pluralDivisa(x.moneda)); // hay dólar: lo que falta es el precio de esa moneda
+    else if (v === null) sinDolar = true;
   }
   return { pesos, usd: dolar ? Math.round(pesos * 100 / dolar) : null, sinDolar, ...(faltan.length && { faltan }) };
 }
@@ -127,7 +143,7 @@ export function quedaCon(p, usar, dolar, precios = {}) {
   if (usar === null || usar === undefined) return null;
   if (!vistas(p, { conPesos: true }).includes("total")) return usar;
   const t = totalDe(p, usar, dolar, precios);
-  return limpiar(p).items.some((x) => x.moneda === "USD") ? Math.round(t.pesos / 100) * 100 : t.pesos;
+  return limpiar(p).items.some(enOtraMoneda) ? Math.round(t.pesos / 100) * 100 : t.pesos;
 }
 
 export function moverVista(p, id, delta) {

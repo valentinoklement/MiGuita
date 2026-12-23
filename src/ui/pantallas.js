@@ -6,7 +6,8 @@ import { puedeGrabar } from "./voz.js";
 import { Art } from "../art/art.js";
 import { COLORES_PLATA } from "../art/extra.js";
 import { limpiar as limpiarPlatas, vistas as vistasPlata, elegirVista, totalDe, enPesos, etiquetaDe, letraDe, cambioDe, appDelPrecio, sinPrecio, quedaCon } from "../logic/platas.js";
-import { respaldoDe, candidatas } from "../logic/respaldo.js";
+import { respaldoDe, candidatas, porSuMoneda, precioDe } from "../logic/respaldo.js";
+import { pluralDivisa } from "../logic/divisas.js";
 import { nombreApp } from "../logic/precios.js";
 import { formatear, evaluar } from "../logic/dinero.js";
 import { RESPALDO, BILLETERAS, BILLETERA_GENERAL } from "../logic/categorias.js";
@@ -118,7 +119,7 @@ export function crearVistas(st, hoy) {
 
   // Una plata nombrada dentro de una frase: «tus USDT», «tus dólares» o, si le puso otro nombre, «Belo» entre comillas.
   // Devuelve texto sin escapar: en una pantalla va con esc().
-  const deTus = (x) => (x.nombre.toLowerCase() === "dólares" ? "tus dólares" : /^usd[tc]$/i.test(x.nombre) ? "tus " + x.nombre.toUpperCase() : "«" + x.nombre + "»");
+  const deTus = (x) => { const n = x.nombre.toLowerCase(); return n === "dólares" || (n && n === pluralDivisa(x.moneda)) ? "tus " + n : /^usd[tc]$/i.test(x.nombre) ? "tus " + x.nombre.toUpperCase() : "«" + x.nombre + "»"; };
   // El «Te queda» con todas las platas: { total, otras (lo que no son pesos), partes: [[nombre, texto]] }, o null si son solo los pesos.
   // usar: lo que queda en pesos. Es la misma cuenta que el pan de Inicio.
   function conPlatas(usar) {
@@ -128,7 +129,7 @@ export function crearVistas(st, hoy) {
     const partes = p.items.filter((x) => !p.ocultas.includes(x.id)).map((x) => {
       const v = enPesos(x, dolar, precios);
       // «USDT 738,30»; si le puso otro nombre, «Belo · USDT 738,30».
-      const cuanto = x.cosas || x.moneda !== "USD" ? "" : formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
+      const cuanto = x.cosas || x.moneda === "ARS" ? "" : formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
       return [cuanto.toLowerCase().startsWith(x.nombre.toLowerCase() + " ") ? cuanto : esc(x.nombre) + (cuanto ? " · " + cuanto : ""), v === null ? "sin precio" : plata(entero(v))];
     });
     return { total, otras: total - usar, partes: [...(p.ocultas.includes("pesos") ? [] : [["Pesos", plata(usar)]]), ...partes] };
@@ -149,7 +150,8 @@ export function crearVistas(st, hoy) {
     // Con algo sin pagar en la tarjeta, la frase lo dice: esa plata sigue ahí, pero ya tiene destino. Si se pagó la tarjeta de compras de antes, también.
     const fraseDelMes = (otras = 0) => {
       const { gastado, neto, tarjeta } = delMes, de = deCuanto(delMes), partes = [];
-      if (gastado) partes.push(de !== null ? `Gastaste ${plata(gastado)} de ${plata(de + otras)}` : neto === 0 ? `Este mes gastaste ${plata(gastado)}` : `Gastaste ${plata(gastado)}`);
+      // Con otras platas, «de cuánto» va en pesos enteros: lo que valen casi nunca da justo.
+      if (gastado) partes.push(de !== null ? `Gastaste ${plata(gastado)} de ${plata(otras ? entero(de + otras) : de)}` : neto === 0 ? `Este mes gastaste ${plata(gastado)}` : `Gastaste ${plata(gastado)}`);
       if (tarjeta.debe > 0) partes.push(`tarjeta por pagar: ${plata(tarjeta.debe)}`);
       else if (neto < 0) partes.push(`pagaste la tarjeta: ${plata(-neto)}`); // el mismo número que el renglón de Resumen
       const frase = partes.join(" · ") || "Todavía no gastaste nada este mes";
@@ -171,7 +173,7 @@ export function crearVistas(st, hoy) {
       const app = appDelPrecio(x, precios);
       if (x.cosas) abajo = (x.cosas.length > 4 ? x.cosas.length + (x.tipo === "acc" ? " acciones" : " monedas") : esc(x.cosas.map((c) => c.t).join(", "))) + (v === null ? " · falta traer el precio" : sinPrecio(x, dolar, precios).length ? " · falta sumar " + sinPrecio(x, dolar, precios).join(", ") : cambio ? " · " + cambio : dolar ? " · ≈ " + usd(entero(v * 100 / dolar)) : "");
       else if (app !== null && v !== null) abajo = `≈ ${plata(entero(v))} · ${app ? "en " + nombreApp(app) : "dólar cripto"}${cambio ? " · " + cambio : ""}`;
-      else abajo = x.moneda !== "USD" ? (x.fecha === hoy ? "Actualizada hoy" : x.fecha ? "Actualizada el " + x.fecha.slice(8, 10) + "/" + x.fecha.slice(5, 7) : "En pesos") : v === null ? "Falta el valor del dólar" : `≈ ${plata(entero(v))} · ${conDolar}`;
+      else abajo = x.moneda === "ARS" ? (x.fecha === hoy ? "Actualizada hoy" : x.fecha ? "Actualizada el " + x.fecha.slice(8, 10) + "/" + x.fecha.slice(5, 7) : "En pesos") : v === null ? (x.tipo === "div" && dolar ? "Falta traer el precio" : "Falta el valor del dólar") : `≈ ${plata(entero(v))} · ${conDolar}${x.tipo === "div" && cambio ? " · " + cambio : ""}`;
     } else if (conPlata) {
       const { usar } = delMes, resp = respaldoDe(platas);
       if (vs.includes("total")) {
@@ -266,7 +268,7 @@ export function crearVistas(st, hoy) {
     // Quien tiene plata en dólares o USDT: ¿de ahí sale lo que gasta? Se pregunta una vez; después se cambia en Mis platas (ver logic/respaldo.js).
     const misPlatas = limpiarPlatas(st.cfg.platas), paraElegir = !guiando && actual && misPlatas.respaldo === undefined ? candidatas(misPlatas).slice(0, 3) : [];
     if (paraElegir.length) h += crd(`<b class="pregunta">¿Lo que gastás sale de ${paraElegir.length === 1 ? esc(deTus(paraElegir[0])) : "tus dólares"}?</b>` +
-      `<div class="sub">Si es así, no hace falta que anotes cada vez que los pasás a pesos. Primero se gastan los pesos que tengas y, cuando no alcanzan, lo que falta sale solo de ahí, al precio del día. Lo que cobres en dólares también entra ahí.</div>` +
+      `<div class="sub">Si es así, no hace falta que anotes cada vez que los pasás a pesos. Primero se gastan los pesos que tengas y, cuando no alcanzan, lo que falta sale solo de ahí, al precio del día. Lo que anotes en dólares entra o sale de ahí directo.</div>` +
       `<div class="chips">${paraElegir.map((x, i) => `<button class="pp" data-act="respaldoSi" data-v="${esc(x.id)}"${i ? "" : ' aria-pressed="true"'}>${paraElegir.length === 1 ? "Sí, sale de ahí" : "Sí, de " + esc(x.nombre)}</button>`).join("")}<button class="pp" data-act="respaldoNo">No</button></div>`, "aviso");
     // Lo que ya había guardado en metas en dólares puede estar dentro del número que cargó en esa plata, o aparte.
     const resp = respaldoDe(misPlatas);
@@ -689,11 +691,24 @@ export function crearVistas(st, hoy) {
     const cats = st.cfg.categorias[s.tipo].filter((c) => !c.oculta || c.id === s.categoria);
     const medios = st.cfg.medios.filter((m) => !m.oculto || m.id === s.medio);
     const editar = s.modo === "editar";
+    // Lo que se anota en la moneda de una plata entra o sale de esa plata y no de los pesos (logic/respaldo.js): se dice antes de guardar.
+    // Al corregir uno que ya había salido de una plata, mientras siga siendo de ella (misma moneda, mismo lado, sin crédito).
+    // Es la misma decisión que se toma al guardar (porSuMoneda): con el movimiento como quedaría si se guardara ahora.
+    const suPlata = (() => {
+      const como = { id: s.id || "", tipo: s.tipo, medio: s.medio, ts: era ? era.ts : Date.now(), ...(era?.previo && { previo: true }), ...(s.sinPlata && { sinPlata: true }), ...(usd && { usd: { monto: Math.max(1, total), en: s.en } }) };
+      const d = porSuMoneda(st.cfg.platas, era || null, como), sello = era ? era.dePlata || era.aPlata : null;
+      return d.sigue ? limpiarPlatas(st.cfg.platas).items.find((x) => x.id === sello.id) || null : d.plata || null;
+    })();
+    const dePlata = suPlata ? `<div class="sub de-plata">${s.tipo === "ingreso" ? "Entra a " : "Sale de "}${esc(deTus(suPlata))}, no ${s.tipo === "ingreso" ? "a" : "de"} tus pesos.</div>` : "";
+    // Lo que sale de una plata vale en pesos lo que vale ahí (los USDT, lo que da su app), no el dólar de Ajustes: es lo que se va a anotar.
+    const suPrecio = suPlata && suPlata.tipo !== "usd" && usd && !igual ? Math.round(precioDe(suPlata, dolarDe(hoy)?.valor || 0, st.cfg.precios || {}) * 100) : 0;
+    const enPesosTxt = !usd ? cuenta : suPrecio ? "≈ " + formatear(aPesos(total, suPrecio)) + " · " + etiquetaDe(suPlata).trim() + " a " + formatear(suPrecio)
+      : cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + formatear(cot.valor) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Ajustes › Dólar";
 
     return `<div class="sheet-bg" data-act="fondo"><div class="sheet" role="dialog" aria-modal="true" aria-label="${editar ? "Editar movimiento" : "Anotar un " + s.tipo}">` +
       `<button class="back" data-act="cerrarHoja">‹ Cancelar</button>` +
       `<div class="top"><div class="chipcol">${chips("tipo", [["gasto", "Gasto"], ["ingreso", "Ingreso"]], s.tipo, "Tipo")}${chips("monedaHoja", [["ARS", "$"], ["USD", "US$"]], s.moneda, "Moneda")}</div>` +
-      `<div class="amount"><small>${esc(usd ? (cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + formatear(cot.valor) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Ajustes › Dólar") : cuenta)}</small><div class="big" aria-live="polite">${formatear(total, { moneda: usd ? "US$ " : "$" })}</div></div></div>` +
+      `<div class="amount"><small>${esc(enPesosTxt)}</small><div class="big" aria-live="polite">${formatear(total, { moneda: usd ? "US$ " : "$" })}</div></div></div>` + dePlata +
       lbl("Categoría") + `<div class="cats" role="group" aria-label="Categoría">` +
       cats.map((c) => `<button class="cat pp" data-act="cat" data-v="${esc(c.id)}" aria-pressed="${c.id === s.categoria}">${Art.iconoDeCategoria(c)}${esc(c.nombre.split("/")[0])}</button>`).join("") + "</div>" +
       lbl("Medio de pago") + chips("medio", medios.map((m) => [m.id, m.nombre]), s.medio, "Medio de pago") +

@@ -148,3 +148,59 @@ test("el dólar de una app: trae compra y venta, y si CriptoYa no anda usa el cr
   assert.deepEqual(D.valorPara(HOY, "cripto:belo", cots, 100), { valor: 174000, fecha: AYER, fuente: "dolarapi", estimado: true });
   assert.equal(D.valorPara(HOY, "cripto:belo", [...cots, { fecha: HOY, tipo: "cripto:belo", valor: 175500, fuente: "criptoya" }]).valor, 175500);
 });
+
+test("otras monedas: euros y reales con su precio en dólares, que se pasa a pesos con el dólar elegido", async () => {
+  const COT = "https://dolarapi.com/v1/cotizaciones";
+  const lista = [{ moneda: "USD", compra: 1400, venta: 1440 }, { moneda: "EUR", compra: 1500, venta: 1584 }, { moneda: "BRL", compra: 250, venta: 259.2 }, { moneda: "CLP", compra: 1.4, venta: 1.512 }];
+  const f = red({ [COT]: lista });
+  const r = await R.buscarPrecios(["d|EUR", "d|BRL", "d|UYU", "d|GBP", "d|__proto__", "d|"], f);
+  assert.deepEqual(Object.keys(r).sort(), ["d|BRL", "d|EUR"], "solo las que se conocen y vinieron");
+  assert.deepEqual(r["d|EUR"], { v: 110, m: "USD", de: "" }, "un euro vale 1,10 dólares (el oficial de cada uno)");
+  assert.equal(r["d|BRL"].v, 18);
+  assert.equal(f.pedidos.filter((u) => u === COT).length, 1, "todas salen de un solo pedido");
+  assert.deepEqual(await R.buscarPrecios(["d|EUR"], red({ [COT]: 500 })), {}, "si la página no anda, no hay precio y no se rompe nada");
+  assert.deepEqual(await R.buscarPrecios(["d|EUR"], red({ [COT]: new Error("sin red") })), {});
+  assert.deepEqual(await R.buscarPrecios(["d|EUR"], red({ [COT]: [{ moneda: "EUR", venta: 1584 }] })), {}, "sin el dólar no se puede hacer la cuenta");
+  assert.equal((await R.buscarPrecios(["c|usdt|belo"], red({ [U.usdt]: USDT }))).length, undefined);
+  assert.equal(red({}).pedidos.length, 0);
+  const sinDivisas = red({ [U.usdt]: USDT }); await R.buscarPrecios(["c|usdt|belo"], sinDivisas);
+  assert.ok(!sinDivisas.pedidos.includes(COT), "si nadie tiene otra moneda, no se pide");
+  // Lo que vale una plata en euros: cuántos tiene × lo que vale el euro en dólares × el dólar que eligió la persona.
+  const precios = R.juntarPrecios({}, r, HOY, 1000, 150000), eur = { id: "e", tipo: "div", nombre: "Euros", moneda: "EUR", monto: 300_00, color: 4 };
+  assert.equal(precios["d|EUR"].d, 150000, "se guarda con qué dólar era, para comparar con ayer");
+  assert.equal(P.enPesos(eur, 150000, precios), 300 * 1.1 * 1500 * 100);
+  assert.equal(P.enPesos(eur, 0, precios), null, "sin dólar no hay con qué");
+  assert.equal(P.enPesos(eur, 150000, {}), null, "sin el precio del euro, tampoco: nunca se toma como pesos");
+  assert.equal(P.enPesos({ ...eur, moneda: "UYU" }, 150000, precios), null);
+  assert.deepEqual(P.clavesDe({ items: [eur, { ...eur, id: "r", moneda: "BRL" }, { ...eur, id: "x", moneda: "XXX" }] }), ["d|EUR", "d|BRL"]);
+  // Se piden de nuevo cada cuatro horas, como las acciones.
+  assert.deepEqual(R.vencidos(precios, ["d|EUR"], 1000 + 3 * 3600e3), []);
+  assert.deepEqual(R.vencidos(precios, ["d|EUR"], 1000 + 5 * 3600e3), ["d|EUR"]);
+  // Cuánto cambió desde ayer: con el euro igual y el dólar más caro, vale más pesos.
+  const maniana = R.juntarPrecios(precios, { "d|EUR": { v: 110, m: "USD", de: "" } }, "2026-12-17", 2000, 165000), c = P.cambioDe(eur, 165000, maniana);
+  assert.equal(c.pesos, 300 * 1.1 * 150 * 100); assert.equal(c.fecha, HOY);
+  assert.equal(P.appDelPrecio(eur, precios), null, "no es el precio de ninguna app");
+  // El total: si hay dólar y falta el precio del euro, se dice cuál falta en vez de «falta el dólar».
+  assert.deepEqual(P.totalDe({ items: [eur] }, 100_00, 150000, {}).faltan, ["euros"]);
+  assert.equal(P.totalDe({ items: [eur] }, 100_00, 0, {}).sinDolar, true);
+  assert.equal(P.totalDe({ items: [eur] }, 100_00, 150000, precios).pesos, 100_00 + 495000_00);
+  assert.equal(P.quedaCon({ items: [eur] }, 100_40, 150000, precios), 495100_00, "con algo en otra moneda, el «Te queda» va en pesos enteros");
+});
+
+test("otras monedas: un precio roto (muy lejos del guardado) no se toma, y un tipo de plata raro no trae otra cosa que una letra", () => {
+  const eur = (v) => ({ "d|EUR": { v, m: "USD", de: "" } }), DIA = 86400e3;
+  const guardado = R.juntarPrecios({}, eur(110), HOY, 1000, 150000);
+  assert.equal(R.juntarPrecios(guardado, eur(1100), HOY, 2000, 150000)["d|EUR"].v, 110, "diez veces más: es un dato roto");
+  assert.equal(R.juntarPrecios(guardado, eur(11), HOY, 2000, 150000)["d|EUR"].v, 110);
+  assert.equal(R.juntarPrecios(guardado, eur(11), HOY, 2000, 150000)["d|EUR"].t, 1000, "sigue con la hora del viejo, así se vuelve a pedir");
+  assert.equal(R.juntarPrecios(guardado, eur(118), HOY, 2000, 150000)["d|EUR"].v, 118, "un cambio normal sí");
+  assert.equal(R.juntarPrecios(guardado, eur(1100), HOY, 1000 + 8 * DIA, 150000)["d|EUR"].v, 1100, "si el guardado ya es viejo, vale el nuevo");
+  // Lo demás (cripto, acciones) no tiene ese tope: una cripto sí puede moverse mucho.
+  const btc = R.juntarPrecios({}, { "c|btc|belo": { v: 100, m: "ARS", de: "belo" } }, HOY, 1000);
+  assert.equal(R.juntarPrecios(btc, { "c|btc|belo": { v: 1000, m: "ARS", de: "belo" } }, HOY, 2000)["c|btc|belo"].v, 1000);
+  for (const tipo of ["__proto__", "constructor", "toString", undefined, 7]) {
+    assert.equal(typeof P.letraDe({ tipo, moneda: "USD" }), "string", String(tipo)); assert.equal(typeof P.etiquetaDe({ tipo, moneda: "USD" }), "string");
+    assert.equal(typeof P.letraDe({ tipo, moneda: "ARS" }), "string");
+  }
+  assert.equal(P.letraDe({ tipo: "usdt", moneda: "USD" }), "₮"); assert.equal(P.etiquetaDe({ tipo: "usdt", moneda: "USD" }), "USDT ");
+});

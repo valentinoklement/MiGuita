@@ -14,7 +14,7 @@ import { categoriasIniciales, mediosIniciales, NUEVAS_V10, TAMBIEN_SE_LLAMA, RES
 import { NOTIF_INICIAL } from "./avisos.js";
 import { LEXICO_GASTO, quitarAcentos } from "./lexico.js";
 
-export const VERSION = 12;
+export const VERSION = 13;
 
 // Nombre de cada lista guardada y su clave.
 export const LISTAS = { movs: "id", dias: "fecha", presupuestos: "id", metas: "id", deudas: "id", fijos: "id", grupos: "id", cotizaciones: "id", tarjetas: "id", compras: "id" };
@@ -112,6 +112,9 @@ const MIGRACIONES = [
   (d) => (d.config?.vinculo ? { ...d, config: { ...d.config, vinculo: { ...d.config.vinculo, deVieja: true } } } : d),
   // 11 → 12: tampoco cambia lo guardado. Desde e33-1 las platas llevan de cuál sale lo que se gasta (respaldo) y los movimientos, lo que la app
   // movió sola por ellos (cub, aPlata). Una versión anterior los perdería al guardar, así que con otro número pide actualizar antes de compartir.
+  (d) => d,
+  // 12 → 13: tampoco cambia lo guardado. Desde e33-2 hay platas en otras monedas (tipo "div": euros, reales…) y los gastos anotados en la moneda
+  // de una plata salen de ella (dePlata en el movimiento). Una versión anterior leería los euros como pesos y perdería lo que salió al editar.
   (d) => d,
 ];
 

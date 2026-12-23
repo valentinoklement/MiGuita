@@ -3,7 +3,7 @@ import { pasarATexto, formatoDeAudio, MAX_SEGUNDOS } from "../logic/voz.js";
 import { leerVarios, leerCambioYResto } from "../logic/anotar.js";
 import { MAX_COMENTARIO } from "../logic/buzon.js";
 
-export function crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio }) {
+export function crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio, sinOtrasMonedas }) {
   let grabacion = null;
   function cortarGrabacion() { grabacion?.cortar(); grabacion = null; }
   const pararGrabacion = () => grabacion?.parar();
@@ -49,8 +49,12 @@ export function crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio }) 
         }
         const cambio = leerCambioYResto(texto); // «cambié 50 usdt a 75 mil» no es un gasto
         if (cambio) { st.voz = null; irA("inicio"); abrirCambio(cambio); return dibujar(); }
-        const items = leerVarios(texto, st.cfg.categorias, st.cfg.aprendidas || {});
-        if (!items.length) { st.voz = { paso: "nada", texto }; return dibujar(); }
+        const leidos = leerVarios(texto, st.cfg.categorias, st.cfg.aprendidas || {});
+        if (!leidos.length) { st.voz = { paso: "nada", texto }; return dibujar(); }
+        // Lo dicho en otra moneda («veinte euros de cena») pasa a pesos antes de mostrarlo.
+        const items = await sinOtrasMonedas(leidos);
+        if (st.pantalla !== "grabar") return;
+        if (items.falta) { st.voz = { paso: "error", error: "No pude traer el valor de esa moneda. Probá de nuevo con internet, o decilo en pesos." }; return dibujar(); }
         st.voz = null;
         st.varios = { items, texto, voz: true, editando: null, error: "" };
         history.replaceState({ p: "revisar" }, ""); st.pantalla = "revisar"; scrollTo(0, 0);

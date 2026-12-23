@@ -90,7 +90,8 @@ const GRUPOS = `(() => { const real = window.fetch; window.fetch = (u, o) => (St
 const COMO_IPHONE = `delete ReadableStream.prototype[Symbol.asyncIterator]; delete ReadableStream.prototype.values;`;
 const COMO_IPHONE_VIEJO = COMO_IPHONE + `window.CompressionStream = undefined; window.DecompressionStream = undefined;`;
 const PRECIOS = `(() => { const real = window.fetch, hora = Math.floor(Date.now() / 1000), x = (c, v) => ({ totalAsk: v, totalBid: c, ask: v, bid: c, time: hora });
-  const R = { "criptoya.com/api/usdt/ars/100": { belo: x(1700, 1750), binancep2p: x(1720, 1740), nexo: x(1710, 1745) }, "criptoya.com/api/btc/ars/0.01": { belo: x(80000000, 82000000) }, "data912.com/live/usa_stocks": [{ symbol: "AAPL", c: 200 }] };
+  const R = { "criptoya.com/api/usdt/ars/100": { belo: x(1700, 1750), binancep2p: x(1720, 1740), nexo: x(1710, 1745) }, "criptoya.com/api/btc/ars/0.01": { belo: x(80000000, 82000000) }, "data912.com/live/usa_stocks": [{ symbol: "AAPL", c: 200 }],
+    "dolarapi.com/v1/cotizaciones": [{ moneda: "USD", venta: 1655 }, { moneda: "EUR", venta: 1744.24 }, { moneda: "BRL", venta: 287.27 }, { moneda: "CLP", venta: 1.5989 }, { moneda: "UYU", venta: 39.19 }] };
   window.fetch = async (u, o) => { const k = Object.keys(R).find((y) => String(u).includes(y)); return k ? new Response(JSON.stringify(R[k])) : /criptoya|data912|binance|dolarapi|bluelytics/.test(String(u)) ? new Response("{}", { status: 404 }) : real(u, o); }; })();`;
 // ventanaDe: otro celu de estos; abre una ventana más en ese mismo aparato, con los mismos datos guardados.
 // grupos: con el servidor de grupos de mentira. sin: lo que a ese celu le falta (COMO_IPHONE, COMO_IPHONE_VIEJO).
@@ -174,13 +175,23 @@ paso("instalar en Android: se usa primero y después aparece un botón", async (
 paso("instalar en iPhone: los pasos de cada versión", async () => {
   const c = await celu({ ua: IPHONE("26.0") });
   await c.ir();
+  // Lo primero es qué es la app, como en Android. Los pasos para instalarla vienen después.
+  await c.ve(/¿En qué se te va la plata\?/);
+  await c.ve(/Anotá tus gastos en segundos y enterate/);
+  await c.noVe(/PASOS/i);
+  await entra(c, "la bienvenida en un iPhone");
+  await c.boton("Empezar");
   await c.ve(/SON 4 PASOS/i);
   await c.ve(/tres puntitos/);
+  await c.ve(/miguita-app\.pages\.dev/);
+  await c.noVe(/github/);
+  await entra(c, "los pasos en un iPhone");
   await c.boton("Ya la agregué");
   await c.ve(/Ya la tenés/);
   await c.cerrar();
   const v = await celu({ ua: IPHONE("17.5") });
   await v.ir();
+  await v.boton("Empezar");
   await v.ve(/SON 3 PASOS/i);
   await v.ve(/abajo al medio/);
   await v.cerrar();
@@ -659,7 +670,9 @@ paso("platas en cripto y acciones: el total es el pan, el valor sale del precio 
   assert.equal(await c.ev(`document.querySelector("#rapido").value`), "gasté 2000 en kiosco");
   // Un gasto en USDT se anota en dólares, no en pesos.
   await c.anotar("10 usdt spotify");
-  await c.ve(/Spotify[\s\S]*US\$ 10[\s\S]*−\$17\.500/);
+  await c.ve(/Spotify[\s\S]*US\$ 10[\s\S]*−\$17\.000/);
+  // Y como se dijo «usdt», sale de los USDT que tiene cargados y no de sus pesos.
+  await esperaAviso(c, /Salieron USDT 10/);
   await c.cerrar();
 });
 
@@ -861,6 +874,323 @@ paso("plata en USDT: lo guardado en metas en dólares no se cuenta, y guardar o 
   await vistaPlata(c, "Te queda"); await c.clic(".ver-res");
   await c.ve(/Lo que guardaste en metas en dólares \(US\$ 300\) va aparte/);
   await c.cerrar();
+});
+
+const pesosDe = (t) => Number(String(t).replace(/[^\d]/g, ""));
+const sumarPlata = async (c, boton, cuanto) => {
+  await c.clic("[data-act=abrir][data-v=platas]"); await c.boton(boton);
+  await c.escribir("[data-act=platCampo][data-k=monto]", String(cuanto));
+  await c.clic("[data-act=plataEdGuardar]");
+};
+
+paso("aclarar la moneda: lo anotado en USDT sale de los USDT aunque haya pesos, y sin aclarar sale de los pesos", async () => {
+  const c = await celu({ precios: true });
+  await c.empezar();
+  await cargarPlata(c, 100000);
+  await dolarDeBelo(c);
+  await sumarUsdt(c, 250);
+  await c.clic("[data-act=respaldoSi]");
+  assert.equal(await vistaPlata(c, "Te queda"), "$525.000");
+  // Con pesos de sobra, lo que se dice en USDT sale de los USDT: 15 justos. Los pesos no se tocan.
+  await c.anotar("cena 15 usdt");
+  await esperaAviso(c, /Anotado: Cena \$25\.500\. Salieron USDT 15/); // a $1.700, lo que valen sus USDT en Belo: lo mismo que baja «Te queda»
+  await c.noVe(/cuando me dijiste que tenías/); // no tocó los pesos: no hay nada que preguntar sobre ellos
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 235");
+  assert.equal(await vistaPlata(c, "Pesos"), "$100.000");
+  assert.equal(await vistaPlata(c, "Te queda"), "$499.500", "bajó lo que valen 15 USDT ($1.700 cada uno)");
+  await c.ve(/Gastaste \$25\.500 de \$525\.000/);
+  // «Deshacer» devuelve los USDT.
+  await c.clic("[data-act=deshacer]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  assert.equal((await c.guardado("movs")).length, 0);
+  await c.anotar("cena 15 usdt");
+  // Lo dicho «en dólares», sin más, también sale de donde la persona dijo que gasta.
+  await c.anotar("taxi 10 dolares");
+  await esperaAviso(c, /Anotado: Taxi \$17\.000\. Salieron USDT 10/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 225");
+  assert.equal(await vistaPlata(c, "Pesos"), "$100.000");
+  // Sin aclarar la moneda, primero los pesos.
+  await c.anotar("super 30000");
+  assert.equal(await vistaPlata(c, "Pesos"), "$70.000");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 225");
+  await c.clic("[data-act=saldoNo]").catch(() => {});
+  // Corregir cuánto fue: sale o vuelve solo la diferencia. El último anotado en USDT es el taxi: de 10 a 40.
+  await c.ev(`[...document.querySelectorAll("[data-act=editar]")].find((b) => /Taxi/.test(b.innerText)).click()`); await esperar(120);
+  await c.teclas("40"); await c.clic("[data-act=guardar]");
+  await c.clic(".nav [data-v=inicio]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 195");
+  assert.equal(await vistaPlata(c, "Pesos"), "$70.000");
+  // Borrarlo devuelve lo que había salido.
+  await c.ev(`[...document.querySelectorAll("[data-act=editar]")].find((b) => /Taxi/.test(b.innerText)).click()`); await esperar(120);
+  await c.clic("[data-act=borrarMov]"); await c.clic("[data-act=borrarMov]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 235");
+  // Pasarlo a pesos: deja de ser de los USDT (vuelven) y pasa a restar de los pesos.
+  await c.ev(`[...document.querySelectorAll("[data-act=editar]")].find((b) => /Cena/.test(b.innerText)).click()`); await esperar(120);
+  await c.clic("[data-act=monedaHoja][data-v=ARS]"); await c.teclas("20000"); await c.clic("[data-act=guardar]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  assert.equal(await vistaPlata(c, "Pesos"), "$50.000");
+  // Si en los USDT hay menos de lo que se gastó, sale lo que hay y se avisa. Los pesos siguen igual.
+  await c.anotar("alquiler 500 usdt");
+  await esperaAviso(c, /Salieron USDT 250: es todo lo que tenías anotado ahí/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 0");
+  assert.equal(await vistaPlata(c, "Pesos"), "$50.000");
+  await entra(c, "Inicio después de gastar en USDT");
+  // Con tarjeta de crédito no sale de ningún lado hasta que se paga la tarjeta.
+  await c.clic("[data-act=deshacer]");
+  await c.anotar("zapatillas 80 usdt con crédito");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 250");
+  assert.equal(await vistaPlata(c, "Pesos"), "$50.000");
+  // En la hoja, al poner el gasto en US$ se avisa antes de guardar de dónde va a salir; en pesos, no dice nada.
+  await c.anotar("");
+  await c.noVe(/Sale de tus USDT/);
+  await c.clic("[data-act=monedaHoja][data-v=USD]");
+  await c.ve(/Sale de tus USDT, no de tus pesos\./);
+  await entra(c, "la hoja con el aviso de dónde sale");
+  await c.clic("[data-act=medio][data-v=credito]");
+  await c.noVe(/Sale de tus USDT/); // con crédito sale cuando se paga la tarjeta
+  await c.clic("[data-act=medio][data-v=credito]");
+  await c.teclas("2"); await c.clic("[data-act=guardar]");
+  await esperaAviso(c, /Salieron USDT 2/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 248");
+  assert.equal(await vistaPlata(c, "Pesos"), "$50.000");
+  // Lo guardado dice de dónde salió cada cosa, y el detalle de Resumen da el mismo número que Inicio.
+  await c.anotar("café 3 usdt");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 245");
+  // Corregir de qué lado es: si el café era plata que entró, vuelven los 3 que habían salido y entran 3, sin pasar por los pesos.
+  const abrirMov = async (re) => { await c.ev(`[...document.querySelectorAll("[data-act=editar]")].find((b) => ${re}.test(b.innerText)).click()`); await esperar(120); };
+  await abrirMov("/Café/"); await c.clic("[data-act=tipo][data-v=ingreso]");
+  await c.ve(/Entra a tus USDT, no a tus pesos\./);
+  await c.clic("[data-act=guardar]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 251");
+  assert.equal(await vistaPlata(c, "Pesos"), "$50.000");
+  await abrirMov("/Café/"); await c.clic("[data-act=tipo][data-v=gasto]"); await c.clic("[data-act=guardar]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 245");
+  // «Deshacer» cuando en esos segundos cambió otra cosa (acá, la persona apaga esa plata): se deshace lo anotado y lo otro queda.
+  await c.anotar("chicle 1 usdt");
+  await c.clic("[data-act=abrir][data-v=platas]");
+  await c.ev(`[...document.querySelectorAll("[data-act=plataVer]")].at(-1).click()`); await esperar(120);
+  await c.clic("[data-act=deshacer]");
+  await esperar(250);
+  const trasDeshacer = (await c.guardado("config")).find((x) => x.k === "platas").v;
+  assert.equal(Math.round(trasDeshacer.items[0].monto), 24500, "vuelve el USDT del chicle");
+  assert.equal(trasDeshacer.ocultas.includes(trasDeshacer.items[0].id), true, "y la plata sigue apagada, como la dejó");
+  assert.equal((await c.guardado("movs")).some((m) => /Chicle/.test(m.detalle)), false);
+  await c.ev(`[...document.querySelectorAll("[data-act=plataVer]")].at(-1).click()`); await esperar(120);
+  await c.clic("[data-act=volver]");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 245");
+  await esperar(250);
+  const movs = await c.guardado("movs"), cafe = movs.find((m) => m.detalle === "Café"), zapas = movs.find((m) => /Zapatillas/.test(m.detalle)), cena = movs.find((m) => m.detalle === "Cena");
+  assert.equal(cafe.previo, true); assert.equal(cafe.dePlata.n, 300); assert.equal(cafe.usd.en, "usdt"); assert.equal("cub" in cafe, false);
+  assert.equal("dePlata" in zapas, false); assert.equal(zapas.medio, "credito");
+  assert.equal("dePlata" in cena, false); assert.equal("previo" in cena, false); assert.equal("usd" in cena, false);
+  await c.ir();
+  const queda = await vistaPlata(c, "Te queda");
+  await c.clic(".ver-res");
+  await c.ve(/De dónde sale lo que te queda/i);
+  await c.ve(new RegExp("Te queda\\s+" + queda.replace(/[$.]/g, "\\$&") + "\\s+Pesos\\s+\\$50\\.000\\s+USDT 245"));
+  await entra(c, "Resumen después de gastar en USDT");
+  // En la plata se explica la regla.
+  await c.clic("[data-act=volver]"); await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataEditar]");
+  await c.ve(/Lo que anotás en dólares entra o sale de acá directo/);
+  await entra(c, "la plata de la que se gasta");
+  await c.cerrar();
+});
+
+paso("aclarar la moneda: con euros cargados, «cena 20 euros» sale de los euros; sin euros cargados, de los pesos", async () => {
+  const c = await celu({ ancho: 320, alto: 640, letra: "enorme", precios: true });
+  await c.empezar();
+  await cargarPlata(c, 100000);
+  await dolarDeBelo(c);
+  // Sin euros cargados: es un gasto en pesos, como siempre.
+  await c.anotar("cena 20 euros");
+  await esperaAviso(c, /Anotado: Cena \(€ 20\) \$36\.887/);
+  await c.clic("[data-act=saldoNo]").catch(() => {});
+  assert.equal(await c.numero(), "$63.113");
+  // Cargar los euros: «Euros u otra moneda», se elige cuál y cuántos.
+  await c.clic("[data-act=abrir][data-v=platas]");
+  await entra(c, "Mis platas con el botón de otra moneda");
+  await c.boton("+ Euros u otra moneda");
+  await c.ve(/¿Cuántos euros tenés\?/i);
+  assert.equal(await c.ev(`document.querySelector("[data-act=platCampo][data-k=nombre]").value`), "Euros");
+  await c.ve(/Lo que anotes en euros \(«cena 20 euros»\) entra o sale de acá, sin tocar tus pesos/);
+  await entra(c, "cargar una plata en otra moneda");
+  // Al cambiar la moneda, el nombre la acompaña (si la persona no le puso uno suyo).
+  await c.clic("[data-act=plataMoneda][data-v=BRL]");
+  await c.ve(/¿Cuántos reales tenés\?/i);
+  assert.equal(await c.ev(`document.querySelector("[data-act=platCampo][data-k=nombre]").value`), "Reales");
+  await c.clic("[data-act=plataMoneda][data-v=EUR]");
+  await c.escribir("[data-act=platCampo][data-k=monto]", "300,50");
+  await c.clic("[data-act=plataEdGuardar]");
+  // Su valor en pesos sale solo: cuántos dólares vale el euro, por el dólar que eligió la persona ($1.750).
+  await c.ve(/€ 300,50 · ≈ \$554\.231/);
+  await entra(c, "Mis platas con euros");
+  await c.clic("[data-act=volver]");
+  assert.equal(await vistaPlata(c, "Euros"), "€ 300,50");
+  await c.ve(/≈ \$554\.231/);
+  await entra(c, "los euros en Inicio");
+  const antes = pesosDe(await vistaPlata(c, "Te queda"));
+  // Ahora lo dicho en euros sale de los euros, y los pesos no se tocan.
+  await c.anotar("taxi 20 euros");
+  await esperaAviso(c, /Anotado: Taxi \(€ 20\) \$36\.887\. Salieron € 20/);
+  assert.equal(await vistaPlata(c, "Euros"), "€ 280,50");
+  assert.equal(await vistaPlata(c, "Pesos"), "$63.113");
+  const ahora = pesosDe(await vistaPlata(c, "Te queda"));
+  assert.ok(Math.abs(antes - ahora - 36887) <= 1, "«Te queda» bajó lo que valen 20 euros: " + (antes - ahora));
+  // Lo que entra en euros, entra a los euros.
+  await c.anotar("me regalaron 50 euros");
+  await esperaAviso(c, /Entraron € 50/);
+  assert.equal(await vistaPlata(c, "Euros"), "€ 330,50");
+  assert.equal(await vistaPlata(c, "Pesos"), "$63.113");
+  await c.clic("[data-act=deshacer]");
+  assert.equal(await vistaPlata(c, "Euros"), "€ 280,50");
+  // En otra moneda que no tiene cargada (reales), sigue siendo un gasto en pesos.
+  await c.anotar("100 reales caipirinha");
+  await esperaAviso(c, /Anotado: Caipirinha \(R\$ 100\) \$30\.376/);
+  assert.equal(await vistaPlata(c, "Pesos"), "$32.737");
+  assert.equal(await vistaPlata(c, "Euros"), "€ 280,50");
+  // Varios juntos: cada uno sale de donde corresponde.
+  await c.anotar("10 euros helado y 2000 kiosco");
+  await c.clic("[data-act=variosAnotar]");
+  assert.equal(await vistaPlata(c, "Euros"), "€ 270,50");
+  assert.equal(await vistaPlata(c, "Pesos"), "$30.737");
+  // Corregir la categoría de lo que salió de los euros no mueve nada; borrarlo los devuelve.
+  await c.ev(`[...document.querySelectorAll("[data-act=editar]")].find((b) => /Helado/.test(b.innerText)).click()`); await esperar(120);
+  await c.clic("[data-act=borrarMov]"); await c.clic("[data-act=borrarMov]");
+  assert.equal(await vistaPlata(c, "Euros"), "€ 280,50");
+  assert.equal(await vistaPlata(c, "Pesos"), "$30.737");
+  // Vender euros es pasarlos a pesos, no un ingreso: se abre esa plata con todo puesto. Comprar euros tampoco los gasta.
+  await c.anotar("vendí 50 euros");
+  await c.ve(/Sumar o pasar a pesos/i);
+  assert.equal(await c.ev(`document.querySelector("[data-act=platCampo][data-k=mueve]").value`), "50");
+  await entra(c, "pasar euros a pesos");
+  await c.clic(".nav [data-v=inicio]");
+  await c.anotar("compré 10 euros");
+  await esperaAviso(c, /Anotado: /);
+  assert.equal(await vistaPlata(c, "Euros"), "€ 280,50", "comprar euros no los resta");
+  await c.clic("[data-act=deshacer]");
+  assert.equal(await vistaPlata(c, "Pesos"), "$30.737");
+  // Queda guardado, y Resumen muestra los euros como una parte más.
+  await esperar(250);
+  const movs = await c.guardado("movs"), taxi = movs.find((m) => /Taxi/.test(m.detalle)), cena = movs.find((m) => /Cena/.test(m.detalle));
+  assert.equal(taxi.previo, true); assert.deepEqual([taxi.dePlata.n, taxi.div.m, taxi.div.n], [2000, "EUR", 2000]);
+  assert.equal("dePlata" in cena, false, "lo anotado antes de cargar los euros sigue siendo un gasto en pesos");
+  await c.ir();
+  assert.equal(await vistaPlata(c, "Euros"), "€ 280,50");
+  await vistaPlata(c, "Te queda");
+  await c.clic(".ver-res");
+  await c.ve(/Euros · € 280,50/);
+  await entra(c, "Resumen con euros");
+  await c.cerrar();
+  // Sin internet y sin haber anotado nunca en euros: con los euros cargados se anota igual, con el último precio que haya de esa plata
+  // (los pesos son solo para Resumen: lo que importa es que bajen los euros).
+  const d = await celu({ precios: true });
+  await d.empezar();
+  await cargarPlata(d, 100000);
+  await dolarDeBelo(d);
+  await sumarPlata(d, "+ Euros u otra moneda", 300);
+  await d.ve(/€ 300 · ≈ \$/);
+  await d.clic("[data-act=volver]");
+  await d.ev(`Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false })`);
+  await d.anotar("taxi 20 euros");
+  await esperaAviso(d, /Anotado: Taxi \(€ 20\) \$[\d.]+\. Salieron € 20/);
+  assert.equal(await vistaPlata(d, "Euros"), "€ 280");
+  assert.equal(await vistaPlata(d, "Pesos"), "$100.000");
+  assert.equal((await d.guardado("config")).some((x) => x.k === "divisas"), false, "no hizo falta traer la cotización");
+  await d.cerrar();
+});
+
+paso("aclarar la moneda: quien no gasta de sus USDT igual los baja si dice «usdt», y «dólares» sale de sus dólares si los cargó", async () => {
+  const c = await celu({ precios: true });
+  await c.empezar();
+  await cargarPlata(c, 100000);
+  await dolarDeBelo(c);
+  await sumarUsdt(c, 100);
+  await c.clic("[data-act=respaldoNo]");
+  await c.anotar("cena 15 usdt");
+  await esperaAviso(c, /Salieron USDT 15/);
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 85");
+  assert.equal(await vistaPlata(c, "Pesos"), "$100.000");
+  // «10 dólares», sin dólares cargados y sin haber elegido los USDT: un gasto en pesos, como siempre.
+  await c.anotar("taxi 10 dolares");
+  await esperaAviso(c, /Anotado: Taxi \$17\.500/);
+  await c.clic("[data-act=saldoNo]").catch(() => {});
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 85");
+  assert.equal(await vistaPlata(c, "Pesos"), "$82.500");
+  // Con dólares cargados, lo dicho en dólares sale de ahí.
+  await sumarPlata(c, "+ Dólares", 200);
+  await c.ve(/US\$ 200 · ≈ /);
+  await c.clic("[data-act=volver]");
+  await c.anotar("libro 10 dolares");
+  await esperaAviso(c, /Salieron US\$ 10/);
+  assert.equal(await vistaPlata(c, "Dólares"), "US$ 190");
+  assert.equal(await vistaPlata(c, "Pesos"), "$82.500");
+  assert.equal(await vistaPlata(c, "USDT"), "USDT 85");
+  // Y lo que se cobra en dólares entra ahí.
+  await c.anotar("cobré 100 dolares");
+  await esperaAviso(c, /Entraron US\$ 100/);
+  assert.equal(await vistaPlata(c, "Dólares"), "US$ 290");
+  assert.equal(await vistaPlata(c, "Pesos"), "$82.500");
+  // Comprar dólares no es gastarlos: no bajan los que tiene (sigue siendo, como siempre, un gasto en pesos).
+  await c.anotar("compré 10 dolares");
+  await esperaAviso(c, /Anotado: /);
+  assert.equal(await vistaPlata(c, "Dólares"), "US$ 290");
+  assert.equal(await vistaPlata(c, "Pesos"), "$65.000");
+  // Aclarar la moneda después: «pizza 15» que en realidad eran 15 dólares. Al corregirlo salen de los dólares y los pesos vuelven.
+  await c.anotar("pizza $15");
+  assert.equal(await vistaPlata(c, "Pesos"), "$64.985");
+  await c.ev(`[...document.querySelectorAll("[data-act=editar]")].find((b) => /Pizza/.test(b.innerText)).click()`); await esperar(120);
+  await c.noVe(/Sale de tus dólares/);
+  await c.clic("[data-act=monedaHoja][data-v=USD]");
+  await c.ve(/Sale de tus dólares, no de tus pesos\./);
+  await c.clic("[data-act=guardar]");
+  assert.equal(await vistaPlata(c, "Dólares"), "US$ 275");
+  assert.equal(await vistaPlata(c, "Pesos"), "$65.000");
+  // Vender euros sin tener euros cargados: no es un gasto ni un ingreso, y se explica dónde va.
+  await c.anotar("vendí 100 euros");
+  await c.ve(/Cambiar euros a pesos no es un gasto ni un ingreso/);
+  assert.equal((await c.guardado("movs")).some((m) => m.tipo === "ingreso" && !m.usd), false, "no se anotó como plata que entró");
+  await c.cerrar();
+});
+
+paso("anotar: «c/u» hace la cuenta, y lo escrito en euros o en reales se pasa a pesos", async () => {
+  const c = await celu({ precios: true });
+  await c.empezar();
+  await c.anotar("4 birras 2500 c/u");
+  await esperaAviso(c, /Anotado: 4 birras \$10\.000/);
+  await c.anotar("2 entradas a 15000 cada una");
+  await esperaAviso(c, /Anotado: 2 entradas \$30\.000/);
+  // Sin un dólar elegido, el euro va al oficial: 20 por $1.744,24.
+  await c.anotar("cena 20 euros");
+  await esperaAviso(c, /Anotado: Cena \(€ 20\) \$34\.885/);
+  await c.ve(/Cena \(€ 20\)/);
+  assert.equal((await c.guardado("config")).some((x) => x.k === "divisas" && x.v.r.EUR > 1), true, "la cotización queda guardada en el celu");
+  // Con el dólar que eligió la persona (Belo, $1.750): 100 reales son 17,36 dólares de esos.
+  await dolarDeBelo(c);
+  await c.anotar("100 reales caipirinha");
+  await esperaAviso(c, /Anotado: Caipirinha \(R\$ 100\) \$30\.376/);
+  // Varios juntos: lo de otra moneda llega a la lista ya en pesos, para revisar antes de anotar.
+  await c.anotar("20 euros hotel y 3000 taxi");
+  await c.ve(/Hotel \(€ 20\)/);
+  await c.ve(/\$36\.887/);
+  await entra(c, "la lista con algo en euros");
+  await c.clic("[data-act=variosAnotar]");
+  await c.ve(/Taxi/);
+  const movs = await c.guardado("movs");
+  assert.deepEqual(movs.map((m) => m.monto).sort((a, b) => a - b), [300000, 1000000, 3000000, 3037600, 3488500, 3688700]);
+  assert.equal(movs.some((m) => m.usd || m.moneda), false, "quedan como gastos en pesos");
+  await c.cerrar();
+  // Sin internet y sin un valor guardado: no anota nada raro, avisa y deja lo escrito.
+  const d = await celu();
+  await d.empezar();
+  await d.anotar("cena 20 euros");
+  await d.ve(/No pude traer el valor del euro\. Probá de nuevo con internet, o escribilo en pesos\./);
+  assert.equal(await d.ev(`document.querySelector("#rapido").value`), "cena 20 euros");
+  assert.equal((await d.guardado("movs")).length, 0);
+  await entra(d, "el aviso de que falta el valor del euro");
+  // En pesos se sigue pudiendo.
+  await d.escribir("#rapido", ""); await d.anotar("cena 35000");
+  await esperaAviso(d, /Anotado: Cena \$35\.000/);
+  await d.cerrar();
 });
 
 paso("dólares: los fijos suman, y se puede escribir con centavos", async () => {

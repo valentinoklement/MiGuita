@@ -457,3 +457,167 @@ test("conectar dos dispositivos que ya tenían platas cargadas: quedan las de lo
   await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir);
   assert.deepEqual(compu.d.config.platas.items.map((p) => p.id), ["p3"]);
 });
+
+/* ---------- lo anotado en la moneda de una plata, desde dos dispositivos ---------- */
+// «cena 15 usdt» baja los USDT (el movimiento lleva dePlata) y «cobré 100 usdt» los sube (aPlata). Si se anota en los dos dispositivos antes
+// de que se junten, de las platas queda la de un lado: lo que hizo el otro se rehace encima, así no se pierde ninguna de las dos cuentas.
+test("anotar en USDT desde dos dispositivos sin internet: al juntarse salen las dos cosas, no una sola", async () => {
+  const sale = (id, n, t = 1000) => ({ id, tipo: "gasto", monto: n * 15, detalle: id, categoria: "otros", medio: "", fecha: "2026-12-22", ts: t, mod: t, previo: true, usd: { monto: n, en: "usdt" }, dePlata: { id: "p3", n, t } });
+  const entra = (id, n, t = 1000) => ({ ...sale(id, n, t), tipo: "ingreso", dePlata: undefined, aPlata: { id: "p3", n, t } });
+  const srv = servidorFalso(), cl = await Vn.derivarVinculo(Vn.nuevoCodigoVinculo()), celu = aparato([]), compu = aparato([]);
+  const usdtDe = (x) => x.d.config.platas.items.find((p) => p.id === "p3").monto;
+  const anotar = (x, m, mod) => { x.d.movs = x.d.movs.filter((y) => y.id !== m.id).concat([m]); x.d.config.platas = platasDe([{ ...usdt, monto: usdtDe(x) + (m.aPlata ? m.aPlata.n : -m.dePlata.n) }], mod); };
+  const borrar = (x, id, mod) => { const m = x.d.movs.find((y) => y.id === id); x.d.movs = x.d.movs.filter((y) => y.id !== id); x.d.config.platas = platasDe([{ ...usdt, monto: usdtDe(x) + (m.aPlata ? -m.aPlata.n : m.dePlata.n) }], mod); };
+  celu.d.config.platas = platasDe([usdt], 100); // 100 USDT
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir);
+  assert.equal(usdtDe(compu), 10000);
+  // Los dos anotan sin haberse juntado: 15 en el celu, 10 en la compu.
+  anotar(celu, sale("cena", 1500), 200); anotar(compu, sale("taxi", 1000), 300);
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir); await sincro(celu, cl, srv.ir);
+  for (const x of [celu, compu]) { assert.equal(usdtDe(x), 7500, "salieron los 15 y los 10"); assert.deepEqual(x.d.movs.map((m) => m.id).sort(), ["cena", "taxi"]); }
+  // Juntarse de nuevo sin cambios no vuelve a restar nada.
+  await sincro(compu, cl, srv.ir); await sincro(celu, cl, srv.ir);
+  for (const x of [celu, compu]) assert.equal(usdtDe(x), 7500);
+  // Uno cobra y el otro borra un gasto: entra lo cobrado y vuelve lo borrado.
+  anotar(celu, entra("sueldo", 50000), 400); borrar(compu, "taxi", 500);
+  await sincro(compu, cl, srv.ir); await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir);
+  for (const x of [celu, compu]) { assert.equal(usdtDe(x), 58500, "7.500 + 50.000 que entraron + 1.000 del taxi borrado"); assert.deepEqual(x.d.movs.map((m) => m.id).sort(), ["cena", "sueldo"]); }
+  // Uno corrige cuánto fue (de 15 a 40) y el otro anota otra cosa.
+  anotar(celu, sale("cena", 4000), 600); celu.d.config.platas.items[0].monto += 1500; // la corrección saca solo la diferencia
+  anotar(compu, sale("cafe", 300), 700);
+  await sincro(celu, cl, srv.ir); await sincro(compu, cl, srv.ir); await sincro(celu, cl, srv.ir);
+  for (const x of [celu, compu]) assert.equal(usdtDe(x), 58500 - 2500 - 300);
+});
+
+test("lo que se rehace al juntar es solo lo del otro lado, y nunca lo de antes de que la persona escribiera a mano cuánto tiene", () => {
+  const sale = (id, n, t) => ({ id, tipo: "gasto", monto: n, detalle: id, categoria: "otros", fecha: "2026-12-22", ts: t, mod: t, previo: true, dePlata: { id: "p3", n, t } });
+  const lado = (monto, mod, movs, extra = {}) => new Map([["config|platas", platasDe([{ ...usdt, monto, ...extra }], mod)], ...movs.map((m) => ["movs|" + m.id, m])]);
+  const base = Vn.huellas(lado(10000, 100, []));
+  const usdtDe = (M) => M.get("config|platas").items[0].monto;
+  // Gana el más nuevo y se le resta lo que anotó el otro, sea cual sea el que gane.
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 200, [sale("a", 1500, 150)]), lado(9000, 300, [sale("b", 1000, 250)]), base)), 7500);
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 300, [sale("a", 1500, 150)]), lado(9000, 200, [sale("b", 1000, 250)]), base)), 7500);
+  // Si la plata cambió de un solo lado, queda esa tal cual: ya tiene todo adentro.
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 200, [sale("a", 1500, 150)]), lado(10000, 100, []), base)), 8500);
+  // El que gana escribió a mano cuánto tiene (desde) después de lo que anotó el otro: ese número ya lo tiene en cuenta.
+  assert.equal(usdtDe(Vn.juntar(lado(9900, 300, [], { desde: 400 }), lado(9000, 200, [sale("b", 1000, 250)]), base)), 9900);
+  // Y si lo escribió antes, lo que el otro anotó después sí se resta.
+  assert.equal(usdtDe(Vn.juntar(lado(9900, 300, [], { desde: 200 }), lado(9000, 200, [sale("b", 1000, 250)]), base)), 8900);
+  // Nunca queda abajo de cero, y lo que no es de esa plata no la mueve.
+  assert.equal(usdtDe(Vn.juntar(lado(500, 300, [sale("a", 9500, 150)]), lado(9000, 200, [sale("b", 1000, 250)]), base)), 0);
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 300, [sale("a", 1500, 150)]), lado(9900, 200, [{ ...sale("b", 1000, 250), dePlata: { id: "otra", n: 1000, t: 250 } }]), base)), 8500);
+  // Datos rotos no rompen nada.
+  for (const raro of [{ id: "p3", n: "mucho", t: 250 }, { id: "p3", n: NaN, t: 250 }, null, "x", { id: "p3" }])
+    assert.equal(usdtDe(Vn.juntar(lado(8500, 300, [sale("a", 1500, 150)]), lado(9900, 200, [{ ...sale("b", 1000, 250), dePlata: raro }]), base)), 8500, JSON.stringify(raro));
+  // Al restaurar una copia manda la copia. Lo que se anotó después de ella sigue estando (no se borra lo que no está en la copia), así
+  // que también sale de la plata de la copia: si no, la plata dejaría de coincidir con los movimientos que quedan.
+  const restaurada = Vn.juntar(lado(8500, 300, [sale("a", 1500, 150)]), lado(9000, 200, [sale("b", 1000, 250)]), {}, { copia: true });
+  assert.equal(usdtDe(restaurada), 7500); assert.deepEqual([...restaurada.keys()].filter((k) => k.startsWith("movs|")).sort(), ["movs|a", "movs|b"]);
+  // Lo que ya estaba en la copia no se toca, aunque en el otro lado esté distinto; ni lo de antes de que se escribiera a mano cuánto hay.
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 300, [sale("a", 1500, 150)]), lado(9000, 200, [sale("a", 500, 150)]), {}, { copia: true })), 8500);
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 300, [], { desde: 400 }), lado(9000, 200, [sale("b", 1000, 250)]), {}, { copia: true })), 8500);
+  // Sin saber cómo estaba la última vez (un dispositivo que recién se conecta), no se inventa nada.
+  assert.equal(usdtDe(Vn.juntar(lado(8500, 300, [sale("a", 1500, 150)]), lado(9000, 200, [sale("b", 1000, 250)]), {})), 8500);
+});
+
+/* ---------- la plata y el número de pesos, de acuerdo entre dispositivos ---------- */
+// Lo que sale de los USDT porque no alcanzan los pesos mueve dos cosas a la vez (la plata y el número de pesos), y cada una se junta por
+// su lado. Acá se usan las funciones de verdad (acomodar, cubrir, juntar) con dos y tres dispositivos que a veces están sin internet:
+// gastos en pesos que necesitan plata de los USDT, gastos e ingresos anotados en USDT, borrados y sincronizaciones al azar en el medio.
+// Al final, con todos juntos, la plata total tiene que ser la que corresponde: lo que había, menos lo gastado, más lo que entró.
+// (La versión publicada antes de esto, e33-1, fallaba en uno de cada cuatro de estos casos.)
+function azarDe(semilla) { let s = semilla >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32); }
+async function variosDispositivos(cuantos, casos) {
+  const R = await import("../src/logic/respaldo.js"), P = await import("../src/logic/platas.js"), S = await import("../src/logic/saldo.js");
+  const HOY = "2026-12-22", T0 = Date.parse(HOY + "T08:00:00"), PRECIO = 1700, precios = { "c|usdt|": { v: PRECIO * 100, m: "ARS", t: T0 } };
+  for (let semilla = 1; semilla <= casos; semilla++) {
+    const r = azarDe(semilla * 7 + 3), entre = (a, b) => a + Math.floor(r() * (b - a + 1));
+    let reloj = T0 + 1000, servidor = null, n = 0;
+    const pesos0 = r() < 0.5 ? 0 : entre(0, 60) * 1000;
+    const aparato = () => ({ saldo: { monto: pesos0 * 100, ts: T0, fecha: HOY, mod: T0 }, platas: { items: [{ id: "u", tipo: "usdt", nombre: "USDT", moneda: "USD", monto: 5000_00, color: 1, fecha: HOY, donde: "" }], respaldo: "u", mod: T0 }, movs: [], base: {} });
+    const e = (d) => ({ saldo: d.saldo, platas: d.platas, movs: d.movs, metas: [], dolar: 1500_00, precios, hoy: HOY });
+    // Como app.js: cada cambio en los pesos o en las platas lleva la hora en que se hizo.
+    const poner = (d, x) => { const t = reloj++; if (x.saldo !== d.saldo) d.saldo = { ...x.saldo, mod: t }; if (x.platas !== d.platas) d.platas = { ...x.platas, mod: t }; };
+    const guardar = (d, m) => { poner(d, R.acomodar(e(d), d.movs.find((x) => x.id === m.id) || null, m, reloj++)); d.movs = d.movs.filter((x) => x.id !== m.id).concat([m]); };
+    const quitar = (d, id) => { poner(d, R.acomodar(e(d), d.movs.find((x) => x.id === id), null, reloj++)); d.movs = d.movs.filter((x) => x.id !== id); };
+    const alDia = (d) => { const x = R.cubrir(e(d)); if (x) poner(d, x); }; // respaldoAlDia: antes de dibujar, los pesos no quedan abajo
+    const mov = (id, tipo, pesos) => ({ id, tipo, monto: pesos * 100, detalle: id, categoria: "otros", medio: "", fecha: HOY, ts: reloj++, mod: reloj });
+    const enUsdt = (id, tipo, c) => ({ ...mov(id, tipo, c * 1500), usd: { monto: c * 100, valor: 1500_00, en: "usdt" } });
+    const mapa = (d) => new Map([["config|saldo", d.saldo], ["config|platas", d.platas], ...d.movs.map((m) => ["movs|" + m.id, m])]);
+    const sincro = (d) => {
+      const M = Vn.juntar(mapa(d), servidor || new Map(), d.base);
+      d.saldo = M.get("config|saldo"); d.platas = M.get("config|platas"); d.movs = [...M].filter(([k]) => k.startsWith("movs|")).map(([, m]) => m);
+      d.base = Vn.huellas(M); servidor = M; alDia(d);
+    };
+    const ds = Array.from({ length: cuantos }, aparato), historia = [];
+    ds.forEach(sincro);
+    for (let i = entre(2, 9); i > 0; i--) {
+      const d = ds[entre(0, cuantos - 1)], que = r(), quien = ds.indexOf(d);
+      if (que < 0.35) { const c = entre(1, 40) * 1000; guardar(d, mov("g" + n++, "gasto", c)); historia.push(quien + ": gasto $" + c); }
+      else if (que < 0.6) { const c = entre(1, 30); guardar(d, enUsdt("u" + n++, "gasto", c)); historia.push(quien + ": " + c + " usdt"); }
+      else if (que < 0.7) { const c = entre(5, 80); guardar(d, enUsdt("c" + n++, "ingreso", c)); historia.push(quien + ": cobra " + c + " usdt"); }
+      else if (que < 0.78) { const c = entre(1, 30) * 1000; guardar(d, mov("i" + n++, "ingreso", c)); historia.push(quien + ": entran $" + c); }
+      else if (que < 0.86 && d.movs.length) { const m = d.movs[entre(0, d.movs.length - 1)]; quitar(d, m.id); historia.push(quien + ": borra " + m.id); }
+      else { sincro(d); historia.push(quien + ": se junta"); }
+    }
+    for (let i = 0; i < 3; i++) ds.forEach(sincro);
+    const total = (d) => S.podesUsar(d.saldo, d.movs, []) + P.limpiar(d.platas).items[0].monto * PRECIO, d0 = ds[0];
+    const esperado = pesos0 * 100 + 5000_00 * PRECIO + d0.movs.reduce((a, m) => a + (m.tipo === "ingreso" ? 1 : -1) * (m.aPlata || m.dePlata ? m.usd.monto * PRECIO : m.monto), 0);
+    const donde = cuantos + " dispositivos, semilla " + semilla + " (" + historia.join("; ") + ")";
+    for (const d of ds) { assert.ok(Math.abs(total(d) - total(d0)) < 2, donde + ": no quedaron iguales"); assert.equal(d.movs.length, d0.movs.length, donde + ": no tienen los mismos movimientos"); }
+    assert.ok(Math.abs(total(d0) - esperado) < 2, donde + ": hay $" + Math.round((total(d0) - esperado) / 100) + " de diferencia");
+    assert.ok(S.podesUsar(d0.saldo, d0.movs, []) >= 0, donde + ": los pesos quedaron abajo habiendo USDT");
+  }
+}
+test("dos dispositivos sin internet, gastando pesos que salen de los USDT y anotando en USDT: al juntarse no se pierde ni se repite nada", () => variosDispositivos(2, 1500));
+test("lo mismo con tres dispositivos", () => variosDispositivos(3, 1500));
+
+test("si de un lado la persona tocó la plata a mano («Sumar»), eso no se pisa con la cuenta del otro", () => {
+  const sale = (id, n, t) => ({ id, tipo: "gasto", monto: n, detalle: id, categoria: "otros", fecha: "2026-12-22", ts: t, mod: t, cub: { id: "p3", n, p: n * 17, t } });
+  const lado = (monto, mod, saldo, movs, extra = {}) => new Map([["config|platas", platasDe([{ ...usdt, monto, ...extra }], mod)], ["config|saldo", saldo], ...movs.map((m) => ["movs|" + m.id, m])]);
+  const s0 = { monto: 0, ts: 1, fecha: "2026-12-22", mod: 1 }, base = Vn.huellas(lado(10000, 100, s0, []));
+  const usdtDe = (M) => M.get("config|platas").items[0].monto;
+  // L sumó 2.500 a mano (más nuevo); R gastó pesos que no tenía: salieron 1.000 de sus USDT y su número de pesos subió.
+  const L = lado(12500, 300, s0, [], { mano: 300 }), R = lado(9000, 200, { ...s0, monto: 17000, sumado: 17000, mod: 200 }, [sale("g", 1000, 150)]);
+  assert.equal(usdtDe(Vn.juntar(L, R, base)), 11500, "queda lo sumado a mano, y sale lo que el otro ya había pasado a pesos");
+  assert.equal(usdtDe(Vn.juntar(R, L, base)), 11500, "da igual de qué lado se mire");
+  // Sin nada tocado a mano, la plata va con el número de pesos: la del lado que lo cambió.
+  assert.equal(usdtDe(Vn.juntar(lado(9900, 300, s0, []), R, base)), 9000);
+});
+
+
+test("un gasto en USDT que cambiaron los dos dispositivos (o uno lo borró): la plata queda con lo que mueve el que quedó", () => {
+  const sale = (id, n, t, extra = {}) => ({ id, tipo: "gasto", monto: n, detalle: id, categoria: "otros", fecha: "2026-12-22", ts: 100, mod: t, previo: true, dePlata: { id: "p3", n, t: 100 }, ...extra });
+  const lado = (monto, mod, movs) => new Map([["config|platas", platasDe([{ ...usdt, monto }], mod)], ...movs.map((m) => ["movs|" + m.id, m])]);
+  // La última vez: 100 USDT menos una cena de 15.
+  const base = Vn.huellas(lado(8500, 100, [sale("cena", 1500, 100)]));
+  const usdtDe = (M) => M.get("config|platas").items[0].monto, cena = (M) => M.get("movs|cena")?.dePlata.n;
+  // El celu la corrige a 40 (salen 25 más). La compu, después, le cambia la categoría y anota un taxi de 10.
+  const celu = lado(6000, 200, [sale("cena", 4000, 200)]), compu = lado(7500, 300, [sale("cena", 1500, 300, { categoria: "comida" }), sale("taxi", 1000, 250)]);
+  for (const M of [Vn.juntar(celu, compu, base), Vn.juntar(compu, celu, base)]) {
+    assert.equal(cena(M), 1500, "de la cena queda la versión más nueva, la de la compu");
+    assert.equal(usdtDe(M), 10000 - 1500 - 1000, "y la plata tiene justo lo que mueven los movimientos que quedaron");
+  }
+  // Al revés: la corrección del monto es la más nueva.
+  const celu2 = lado(6000, 400, [sale("cena", 4000, 400)]);
+  for (const M of [Vn.juntar(celu2, compu, base), Vn.juntar(compu, celu2, base)]) { assert.equal(cena(M), 4000); assert.equal(usdtDe(M), 10000 - 4000 - 1000); }
+  // Uno la borra (vuelven los 15) y anota un taxi; el otro, después, la corrige a 40: queda la corrección.
+  const borra = lado(9000, 250, [sale("taxi", 1000, 250)]);
+  for (const M of [Vn.juntar(celu2, borra, base), Vn.juntar(borra, celu2, base)]) { assert.equal(cena(M), 4000); assert.equal(usdtDe(M), 10000 - 4000 - 1000); }
+});
+
+test("lo que la persona tocó a mano en una plata no lo pisa una cuenta más nueva que el otro dispositivo hizo solo", () => {
+  const cubierto = (id, n, t) => ({ id, tipo: "gasto", monto: n * 17, detalle: id, categoria: "otros", fecha: "2026-12-22", ts: t, mod: t, cub: { id: "p3", n, p: n * 17, t } });
+  const lado = (monto, mod, saldo, movs, extra = {}) => new Map([["config|platas", platasDe([{ ...usdt, monto, ...extra }], mod)], ["config|saldo", saldo], ...movs.map((m) => ["movs|" + m.id, m])]);
+  const s0 = { monto: 0, ts: 1, fecha: "2026-12-22", mod: 1 }, base = Vn.huellas(lado(10000, 100, s0, []));
+  const usdtDe = (M) => M.get("config|platas").items[0].monto;
+  // El celu sumó 50 a mano. Después, en la compu, un gasto en pesos que no tenía sacó 20 de los USDT (y subió su número de pesos).
+  const celu = lado(15000, 200, s0, [], { mano: 200 }), compu = lado(8000, 300, { ...s0, monto: 34000, sumado: 34000, mod: 300 }, [cubierto("super", 2000, 250)]);
+  for (const M of [Vn.juntar(celu, compu, base), Vn.juntar(compu, celu, base)]) assert.equal(usdtDe(M), 13000, "quedan los 50 sumados y salen los 20");
+  // Lo mismo si escribió a mano cuánto tiene (500) y después el otro anotó «café 5 usdt».
+  const cafe = { id: "cafe", tipo: "gasto", monto: 8500, detalle: "cafe", categoria: "otros", fecha: "2026-12-22", ts: 250, mod: 250, previo: true, dePlata: { id: "p3", n: 500, t: 250 } };
+  const aMano = lado(50000, 200, s0, [], { desde: 200 }), otro = lado(9500, 300, s0, [cafe]);
+  for (const M of [Vn.juntar(aMano, otro, base), Vn.juntar(otro, aMano, base)]) assert.equal(usdtDe(M), 49500);
+  // Sin nada a mano de por medio, sigue como siempre: la más nueva, con lo anotado por el otro encima.
+  assert.equal(usdtDe(Vn.juntar(lado(9000, 200, s0, []), otro, base)), 9500);
+});

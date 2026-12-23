@@ -13,7 +13,8 @@ export function repetidos(movs, hoy, { veces = VECES_REPETIDO, dias = DIAS_REPET
   const desde = sumarDias(hoy, 1 - dias), grupos = new Map();
   for (const m of movs) {
     if (m.tipo !== "gasto" || !m.detalle || m.fecha < desde || m.fecha > hoy) continue;
-    if (m.fijo || m.cuota || m.usd || m.yaAnotado || /^(ej|gx|gp|fx|cq)_/.test(m.id)) continue;
+    // Lo anotado en dólares o en otra moneda tampoco: su valor en pesos cambia cada día y puede haber salido de otra plata.
+    if (m.fijo || m.cuota || m.usd || m.div || m.dePlata || m.aPlata || m.yaAnotado || /^(ej|gx|gp|fx|cq)_/.test(m.id)) continue;
     const k = claveDe(m.detalle) + "|" + m.monto;
     const g = grupos.get(k) || { veces: 0, ultimo: m };
     g.veces++;

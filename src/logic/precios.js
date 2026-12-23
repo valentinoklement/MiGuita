@@ -3,8 +3,11 @@
 //   con su comisión): es lo que de verdad te queda si pasás a pesos.
 //   Binance: las monedas que CriptoYa no tiene, en dólares, pasadas a pesos con el USDT de la app elegida.
 //   data912: acciones de EE.UU. (en dólares), CEDEARs y acciones argentinas (en pesos). Puede venir con un rato de atraso.
+//   DolarApi: euros, reales y pesos chilenos y uruguayos, en dólares (la cotización oficial de cada una contra la del dólar; ver divisas.js).
 // Se guardan en cfg.precios (de cada dispositivo, no viajan): { clave: { v, m: "ARS"|"USD", de, f: "AAAA-MM-DD", t, d?, a?: { v, f, d? } } }
 //   v: centavos por unidad · de: la app que dio el precio ("" = el del medio de todas) · a: el último precio de un día anterior.
+
+import { buscarDivisas, esDivisa } from "./divisas.js";
 
 export const APPS = [["belo", "Belo"], ["binancep2p", "Binance"], ["lemoncash", "Lemon"], ["nexo", "Nexo"], ["ripio", "Ripio"], ["bitsoalpha", "Bitso"], ["satoshitango", "SatoshiTango"],
   ["cocoscrypto", "Cocos"], ["bybitp2p", "Bybit"], ["okexp2p", "OKX"], ["fiwind", "Fiwind"], ["astropay", "AstroPay"], ["takenos", "Takenos"], ["wallbit", "Wallbit"], ["tiendacrypto", "TiendaCrypto"], ["saldo", "Saldo"]];
@@ -22,6 +25,7 @@ const MONEDA = /^[a-z0-9]{2,10}$/, TICKER = /^[A-Z0-9.]{1,10}$/;
 
 export const claveCripto = (moneda, app = "") => "c|" + String(moneda).toLowerCase() + "|" + appValida(app);
 export const claveAccion = (mercado, t) => "a|" + mercadoValido(mercado) + "|" + t;
+export const claveDivisa = (moneda) => "d|" + moneda;
 
 /* ---------- lo que escribe la persona ---------- */
 const ALIAS_CRIPTO = { BITCOIN: "BTC", BITCOINS: "BTC", ETHEREUM: "ETH", ETHER: "ETH", SOLANA: "SOL", RIPPLE: "XRP", CARDANO: "ADA", DOGECOIN: "DOGE", DOGE: "DOGE", LITECOIN: "LTC", POLKADOT: "DOT", AVALANCHE: "AVAX", CHAINLINK: "LINK", TRON: "TRX", TETHER: "USDT" };
@@ -96,11 +100,12 @@ export async function dolarDeApp(app, fetchFn = fetch, ms = 8000) {
 
 // Busca los precios de esas claves. Devuelve { clave: { v, m, de } } solo con los que encontró. Una página que no contesta no frena a las demás.
 export async function buscarPrecios(claves, fetchFn = fetch, ms = 12000) {
-  const r = {}, monedas = new Map(), mercados = new Map();
+  const r = {}, monedas = new Map(), mercados = new Map(), otras = new Set();
   for (const k of new Set(claves)) {
     const [que, a, b] = k.split("|");
     if (que === "c" && MONEDA.test(a)) monedas.set(a, [...(monedas.get(a) || []), b]);
     else if (que === "a" && TICKER.test(b)) mercados.set(a, [...(mercados.get(a) || []), b]);
+    else if (que === "d" && esDivisa(a)) otras.add(a);
   }
   const tablas = new Map(), tabla = (m) => { if (!tablas.has(m)) tablas.set(m, tablaDe(m, fetchFn, ms)); return tablas.get(m); };
   const cripto = async ([moneda, apps]) => {
@@ -128,7 +133,12 @@ export async function buscarPrecios(claves, fetchFn = fetch, ms = 12000) {
       });
     }
   };
-  await Promise.all([...[...monedas].map(cripto), ...[...mercados].map(acciones)]);
+  // Euros, reales…: cuántos dólares vale cada una. Se pasan a pesos con el dólar que eligió la persona, como todo lo que está en dólares.
+  const divisas = async () => {
+    const d = otras.size ? await buscarDivisas(fetchFn) : null;
+    for (const m of otras) if (d && Object.hasOwn(d.r, m)) r[claveDivisa(m)] = { v: corto(d.r[m] * 100), m: "USD", de: "" };
+  };
+  await Promise.all([...[...monedas].map(cripto), ...[...mercados].map(acciones), divisas()]);
   return r;
 }
 
@@ -138,11 +148,14 @@ export function juntarPrecios(viejos, nuevos, hoy, ahora = Date.now(), dolar = 0
   const r = { ...(viejos || {}) };
   for (const [k, p] of Object.entries(nuevos)) {
     const v = viejos?.[k], a = v && v.f < hoy ? { v: v.v, f: v.f, ...(v.d && { d: v.d }) } : v?.a;
+    // Una moneda (euro, real…) no cambia 30% contra el dólar en unos días: un precio tan lejos del guardado es un dato roto, y con él
+    // «Te queda» saltaría. Se sigue con el que había y se vuelve a pedir. (Si el guardado ya tiene más de una semana, vale el nuevo.)
+    if (k[0] === "d" && v?.v > 0 && ahora - (v.t || 0) < 7 * 86400e3 && !(p.v < v.v * 1.3 && p.v > v.v / 1.3)) continue;
     r[k] = { ...p, f: hoy, t: ahora, ...(p.m === "USD" && dolar && { d: dolar }), ...(a && { a }) };
   }
   return r;
 }
 // Se guardan solo los precios que se usan.
 export const soloUsados = (precios, claves) => Object.fromEntries(Object.entries(precios || {}).filter(([k]) => claves.includes(k)));
-// Las que toca pedir: las que no tienen precio o lo tienen de hace más de una hora (las acciones, cuatro).
-export const vencidos = (precios, claves, ahora = Date.now()) => claves.filter((k) => { const p = precios?.[k]; return !p || ahora - p.t > (k[0] === "a" ? 4 : 1) * 3600e3 || p.t > ahora; });
+// Las que toca pedir: las que no tienen precio o lo tienen de hace más de una hora (las acciones y las otras monedas, cuatro).
+export const vencidos = (precios, claves, ahora = Date.now()) => claves.filter((k) => { const p = precios?.[k]; return !p || ahora - p.t > (k[0] === "a" || k[0] === "d" ? 4 : 1) * 3600e3 || p.t > ahora; });

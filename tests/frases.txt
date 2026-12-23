@@ -506,3 +506,28 @@ super 1,500.50
 auto 1,500,000
 compré dólares 200000
 compre dolares 200
+4 birras 2500 c/u
+2 entradas a 15000 cada una
+dos entradas a 15000 cada una
+3 cervezas 5 usd c/u
+4 empanadas 1200 cada una y una coca 2500
+birra 2500 c/u
+2 kg asado 9000 c/u
+le di 5000 a cada uno
+2 lucas cada uno
+20 euros cena
+cena 20 euros
+€20 cena
+20€ cena
+100 reales caipirinha
+R$ 100 caipirinha
+5000 pesos chilenos empanadas
+300 uruguayos chivito
+4.99 eur spotify
+3 cervezas 5 euros c/u
+cobré 500 euros
+camiseta del real 50000
+premios reales 2000
+20 euros cena y 3000 taxi
+eurocopa 5000
+20 eur

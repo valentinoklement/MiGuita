@@ -1,6 +1,6 @@
 // Primera vez: qué es la app y cómo instalarla, más el tutorial que queda en Ajustes.
 import { Art } from "../art/art.js";
-import { queNavegador, linkAChrome, safariNuevo } from "../logic/instalar.js";
+import { queNavegador, linkAChrome, safariNuevo, DIRECCION } from "../logic/instalar.js";
 
 export const instalada = () => matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
 export const navegadorActual = () => queNavegador(navigator.userAgent, navigator.maxTouchPoints, !!navigator.brave);
@@ -18,7 +18,7 @@ export function crearVistasPrimera(st, V) {
 
   // Dónde mirar en Safari: una barrita igual a la del celu, con el botón que hay que tocar resaltado.
   const barraSafari = (nuevo) => nuevo ?
-    `<div class="safari" aria-hidden="true"><span class="sf-i">‹</span><span class="sf-url">valentinoklement.github.io</span><span class="sf-i on">···</span></div>` :
+    `<div class="safari" aria-hidden="true"><span class="sf-i">‹</span><span class="sf-url">${DIRECCION.replace(/\/$/, "")}</span><span class="sf-i on">···</span></div>` :
     `<div class="safari viejo" aria-hidden="true"><span class="sf-i">‹</span><span class="sf-i">›</span><span class="sf-i on"><svg viewBox="0 0 24 24">${COMPARTIR}</svg></span><span class="sf-i"><svg viewBox="0 0 24 24"><path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v14"/></svg></span><span class="sf-i"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></svg></span></div>`;
 
   // En iPhone no hay botón posible: solo se puede explicar. Se instala primero, porque lo anotado en Safari no pasa a la app.
@@ -45,7 +45,13 @@ export function crearVistasPrimera(st, V) {
     const salir = chico("seguirSinInstalar", st.desdePrimera ? "Seguir sin instalar" : "Volver");
     if (instalada()) return hdr("Para tenerla a mano", "Instalar MiGuita", "ok") + crd(`<div class="empty"><b>Ya la estás usando instalada</b><span>Abrila siempre desde el ícono.</span></div>`) + salir;
     if (st.puedeInstalar) return cabeza(170) + `<div class="relleno"></div>` + grande("instalarYa", "Instalar en mi celu") + `<div class="sub centro">Es gratis y no te pide cuenta.</div>` + salir;
-    if (n.so === "iphone") return iphone(n, salir);
+    if (n.so === "iphone") {
+      // Primero, qué es: quien llega por el link de un amigo todavía no sabe para qué sirve (antes lo primero que veía eran los pasos
+      // para instalarla). Los pasos vienen después de «Empezar». Pedido del usuario, 2026-12-22.
+      if (st.desdePrimera && !st.pasosVistos && !n.interno) return cabeza(170) + `<div class="relleno"></div>` + grande("verPasos", "Empezar") +
+        `<div class="sub centro">Es gratis y no te pide cuenta. En el iPhone primero se instala: es un minuto.</div>`;
+      return iphone(n, salir);
+    }
     // Android con Chrome: el botón de instalar recién existe después de un toque y 30 segundos de uso. Mientras tanto se empieza a usar,
     // y al ratito aparece el botón en Inicio. Lo anotado sigue ahí después de instalar, porque en Android es la misma memoria.
     if (n.chrome && st.desdePrimera) return cabeza(170) + `<div class="relleno"></div>` + grande("seguirSinInstalar", "Empezar") + `<div class="sub centro">Es gratis y no te pide cuenta. Anotá tu primer gasto y después la instalás con un toque.</div>`;

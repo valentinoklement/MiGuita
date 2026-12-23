@@ -111,4 +111,28 @@ test("ningún nombre ajeno se dibuja como HTML", async () => {
   st.plataEd = { id: X, tipo: "usdt", nombre: X, moneda: "USD", monto: X, error: "", donde: X, mercado: X, cosas: [{ t: "", n: "" }], mueve: "", pesos: "" };
   limpio("la plata de respaldo", VPL.plataEd());
   assert.ok(VPL.plataEd().includes("data-act=\"plataRespaldo\""), "y se puede apagar desde ahí");
+  // Platas en otra moneda (euros, reales…), con nombres armados para meter HTML y una moneda que no existe.
+  st.cfg.platas = { items: [{ id: "e1", tipo: "div", nombre: X, moneda: "EUR", monto: 30000, color: 4, fecha: X }, { id: "e2", tipo: "div", nombre: "Reales", moneda: "BRL", monto: 5000, color: 2, fecha: hoy },
+    { id: "e3", tipo: "div", nombre: X, moneda: X, monto: 5, color: 1 }, { id: X, tipo: "usdt", nombre: X, moneda: "USD", monto: 100, donde: X, color: 1 }] };
+  st.cfg.precios = { "d|EUR": { v: 110, m: "USD", de: X, f: hoy, t: 1, d: 100000, a: { v: 100, f: X, d: 100000 } } };
+  limpio("mis platas con otra moneda", VPL.platas());
+  assert.ok(!VPL.platas().includes("e3"), "una moneda que no se conoce no se dibuja");
+  assert.ok(VPL.platas().includes("o en otra moneda"), "y se explica con qué dólar se pasa a pesos");
+  for (const id of ["total", "pesos", "e1", "e2"]) { st.cfg.vistaPlata = id; limpio("inicio con euros", V.inicio()); }
+  st.cfg.vistaPlata = "e1"; assert.ok(V.inicio().includes("€ 300"), "los euros se ven en euros");
+  st.cfg.vistaPlata = "e2"; assert.ok(V.inicio().includes("Falta traer el precio"), "sin el precio de los reales, se dice eso y no «falta el dólar»");
+  limpio("resumen con euros", V.resumen());
+  // La hoja de una plata en otra moneda: se elige la moneda, y dice que lo anotado en esa moneda entra o sale de ahí.
+  st.plataEd = { id: null, tipo: "div", nombre: X, moneda: "EUR", monto: X, error: X, donde: X, mercado: X, cosas: [{ t: "", n: "" }], mueve: "", pesos: "" };
+  limpio("sumar una plata en otra moneda", VPL.plataEd());
+  assert.ok(VPL.plataEd().includes("¿Cuántos euros tenés?") && VPL.plataEd().includes("Pesos uruguayos"));
+  st.plataEd = { id: "e2", tipo: "div", nombre: "Reales", moneda: "BRL", monto: "50", error: "", donde: "", mercado: "us", cosas: [{ t: "", n: "" }], mueve: "10", pesos: X };
+  limpio("cambiar una plata en otra moneda", VPL.plataEd());
+  assert.ok(VPL.plataEd().includes("cena 100 reales") && VPL.plataEd().includes("entra o sale de acá"), "cuenta que lo anotado en reales sale de ahí");
+  assert.ok(!VPL.plataEd().includes("data-act=\"plataRespaldo\""), "no puede ser la plata de la que sale lo que falta en pesos");
+  for (const moneda of [X, "__proto__", "constructor", undefined]) { st.plataEd = { ...st.plataEd, id: null, moneda }; limpio("una moneda rara en la hoja", VPL.plataEd()); }
+  // De los USDT sin elegir: dice que lo anotado en USDT sale de ahí.
+  st.plataEd = { id: X, tipo: "usdt", nombre: X, moneda: "USD", monto: "1", error: "", donde: "", mercado: "us", cosas: [{ t: "", n: "" }], mueve: "", pesos: "" };
+  assert.ok(VPL.plataEd().includes("cena 15 usdt"));
+  limpio("los USDT sin elegir", VPL.plataEd());
 });

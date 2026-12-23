@@ -259,3 +259,90 @@ test("«compré dólares 200000» son pesos, no doscientos mil dólares", () => 
   assert.equal(leerTexto("usd 200000 casa").moneda, "USD");
   assert.equal(leerTexto("compré 15000 dólares").moneda, "USD");
 });
+
+test("«c/u» y «cada una»: se anota el total, con la cantidad que dice antes", () => {
+  const leer = (t) => { const r = leerTexto(t); return [r.monto, r.moneda || "ARS", r.detalle]; };
+  assert.deepEqual(leer("4 birras 2500 c/u"), [10000_00, "ARS", "4 birras"]);
+  assert.deepEqual(leer("4 birras 2500 C/U"), [10000_00, "ARS", "4 birras"]);
+  assert.deepEqual(leer("2 entradas a 15000 cada una"), [30000_00, "ARS", "2 entradas"]);
+  assert.deepEqual(leer("dos entradas a $15.000 cada una"), [30000_00, "ARS", "Dos entradas"]);
+  assert.deepEqual(leer("3 cervezas 5 usd c/u"), [15_00, "USD", "3 cervezas"]);
+  assert.deepEqual(leer("3 cafés 4.50 usd cada uno"), [13_50, "USD", "3 cafés"]);
+  assert.deepEqual(leer("10 alfajores 1,5 lucas c/u"), [15000_00, "ARS", "10 alfajores"]);
+  // Sin una cantidad antes, es el precio y nada más. Y «2 lucas cada uno» son dos lucas, no una cantidad.
+  assert.deepEqual(leer("birra 2500 c/u"), [2500_00, "ARS", "Birra"]);
+  assert.deepEqual(leer("2 lucas cada uno"), [2000_00, "ARS", ""]);
+  // «a cada uno» no es un precio por unidad: no se sabe cuántos eran.
+  assert.equal(leerTexto("le di 5000 a cada uno").monto, 5000_00);
+  // Lo que ya andaba sigue igual.
+  assert.equal(leerTexto("3 x 2000 pan").monto, 6000_00);
+  assert.equal(leerTexto("2 pizzas 18000").monto, 18000_00);
+  // Con varios gastos, cada uno con su cuenta.
+  assert.deepEqual(leerVarios("4 empanadas 1200 cada una y 2 cocas 2500 c/u").map((x) => [x.monto, x.detalle]), [[4800_00, "4 empanadas"], [5000_00, "2 cocas"]]);
+});
+
+test("otras monedas: euros, reales, pesos chilenos y uruguayos quedan en su moneda, para pasarlos a pesos", () => {
+  const leer = (t) => { const r = leerTexto(t); return [r.monto, r.moneda || "ARS", r.detalle, r.tipo]; };
+  for (const t of ["20 euros cena", "cena 20 euros", "cena 20 eur", "€20 cena", "20€ cena", "€ 20 cena", "cena 20 EUROS"]) assert.deepEqual(leer(t).slice(0, 3), [20_00, "EUR", "Cena"], t);
+  assert.deepEqual(leer("100 reales caipirinha"), [100_00, "BRL", "Caipirinha", "gasto"]);
+  assert.deepEqual(leer("R$ 100 caipirinha"), [100_00, "BRL", "Caipirinha", "gasto"]);
+  assert.deepEqual(leer("5000 pesos chilenos empanadas"), [5000_00, "CLP", "Empanadas", "gasto"]);
+  assert.deepEqual(leer("300 uruguayos chivito"), [300_00, "UYU", "Chivito", "gasto"]);
+  assert.deepEqual(leer("4.99 eur spotify"), [4_99, "EUR", "Spotify", "gasto"], "con punto, como en dólares: son centavos");
+  assert.deepEqual(leer("cobré 500 euros"), [500_00, "EUR", "", "ingreso"]);
+  assert.deepEqual(leer("3 cervezas 5 euros c/u"), [15_00, "EUR", "3 cervezas", "gasto"]);
+  assert.equal(leerTexto("20 euros cena").opciones, undefined, "dijo la moneda: no hay nada que preguntar");
+  // Lo que no es otra moneda sigue en pesos: «real» en singular, la palabra lejos del número, o dentro de otra palabra.
+  for (const t of ["camiseta del real 50000", "premios reales 2000", "eurocopa 5000", "super 1500", "5000 pesos", "entrada real madrid 80000"]) assert.equal(leerTexto(t).moneda, undefined, t);
+  assert.equal(leerTexto("netflix 15.99 usd").moneda, "USD");
+  assert.deepEqual(leerVarios("20 euros cena y 3000 taxi").map((x) => [x.monto, x.moneda || "ARS", x.detalle]), [[20_00, "EUR", "Cena"], [3000_00, "ARS", "Taxi"]]);
+});
+
+test("«usdt» y «usdc» no son lo mismo que «dólares»: queda anotado cuál se dijo, para saber de qué plata sale", () => {
+  const en = (t) => { const r = leerTexto(t); return r && [r.moneda || "", r.en || "", r.monto]; };
+  for (const t of ["15 usdt cena", "cena 15 usdt", "usdt 15 cena", "cena 15usdt", "15 USDT cena", "gasté 15 usdt en la cena", "cena 15 en usdt"]) assert.deepEqual(en(t), ["USD", "usdt", 1500], t);
+  assert.deepEqual(en("uber 9.50 usdc"), ["USD", "usdc", 950]);
+  // Dicho de cualquier otra forma son dólares, sin más.
+  for (const t of ["15 dolares cena", "cena 15 usd", "cena u$s 15", "15 verdes cena", "cena 15 dls", "cena 15 en dólares"]) assert.deepEqual(en(t), ["USD", "", 1500], t);
+  // En pesos o en otra moneda no hay nada que decir.
+  for (const t of ["cena 15000", "cena 20 euros", "compré usdt 50000", "15 usdt pesos"]) assert.ok(!en(t)[1] || en(t)[0] === "USD", t);
+  assert.deepEqual(en("compré usdt 50000"), ["", "", 5000000], "pesos que se pasaron a USDT: no son 50.000 USDT");
+  assert.deepEqual(en("cena 20 euros"), ["EUR", "", 2000]);
+  // En una lista de varios, cada uno con lo suyo.
+  assert.deepEqual(leerVarios("15 usdt cena y 2000 de pan y 10 dolares taxi").map((x) => [x.moneda || "", x.en || ""]), [["USD", "usdt"], ["", ""], ["USD", ""]]);
+  // Cobrar también: «me pagaron 500 usdt».
+  const cobro = leerTexto("me pagaron 500 usdt");
+  assert.deepEqual([cobro.tipo, cobro.moneda, cobro.en, cobro.monto], ["ingreso", "USD", "usdt", 50000]);
+});
+
+test("comprar o guardar una moneda no es gastarla: queda marcado para que no salga de la plata de esa moneda", () => {
+  const es = (t) => !!leerTexto(t).deLaMoneda;
+  // La moneda es lo que se compró o se guardó, no con qué se pagó.
+  for (const t of ["compré 100 dólares", "compre 50 usdt", "compré 100 euros", "me compré 20 usdt", "compré dólares 100", "compré 100 dólares para el viaje", "compré 100 dólares a juan",
+    "ahorré 100 dólares", "ahorré 100 dólares para el viaje", "guardé 100 dólares", "guardé 100 dólares en la caja", "deposité 200 usdt", "deposité 200 usdt en binance", "cargué 50 usdt", "junté 300 dólares", "hoy compré 100 reales", "compra de usdt 100", "compra de dólares 100", "compras de 50 euros", "ahorro de 100 dólares"])
+    assert.equal(es(t), true, t);
+  // Con algo comprado, o con otro verbo, es un gasto de verdad en esa moneda.
+  for (const t of ["compré zapatillas 100 dólares", "compré 100 dólares de ropa", "cargué nafta 30 usdt", "deposité la seña 200 dólares", "gasté 100 dólares", "pagué 100 dólares", "cena 15 usdt",
+    "le pasé 20 usdt a pedro", "retiré 100 usdt", "invertí 100 dólares", "100 dólares", "taxi 20 euros", "compra zapatillas 100 dólares", "compra de pan 100 dólares"])
+    assert.equal(es(t), false, t);
+  // En pesos no hay nada que marcar, y lo que entra tampoco.
+  for (const t of ["compré 100", "ahorré 50000", "compré dólares 200000", "cobré 100 dólares", "me depositaron 200 usdt"]) assert.equal(es(t), false, t);
+  // Sigue siendo lo mismo de siempre: un gasto en esa moneda, que la app pasa a pesos.
+  const r = leerTexto("compré 100 dólares");
+  assert.deepEqual([r.tipo, r.monto, r.moneda], ["gasto", 10000, "USD"]);
+  assert.equal(leerVarios("compré 100 dólares y cena 15 usdt").map((x) => !!x.deLaMoneda).join(), "true,false");
+});
+
+test("cambiar euros, reales o pesos chilenos a pesos tampoco es un gasto ni un ingreso", () => {
+  assert.deepEqual(leerCambio("vendí 100 euros"), { que: "EUR", monto: 10000 });
+  assert.deepEqual(leerCambio("cambié 100 euros a pesos"), { que: "EUR", monto: 10000 });
+  assert.deepEqual(leerCambio("cambie 100 euros a 170000"), { que: "EUR", monto: 10000, pesos: 17000000 });
+  assert.deepEqual(leerCambio("pasé 50 reales a pesos"), { que: "BRL", monto: 5000 });
+  assert.deepEqual(leerCambio("cambié 50000 pesos chilenos a 80000"), { que: "CLP", monto: 5000000, pesos: 8000000 });
+  assert.deepEqual(leerCambioYResto("vendí 100 euros y gasté 2000 en kiosco"), { cambio: { que: "EUR", monto: 10000 }, resto: "gasté 2000 en kiosco" });
+  // Pasarle plata a alguien o vender una cosa no es cambiar.
+  for (const t of ["pasé 100 euros a juan", "vendí la bici 100 euros", "vendí 100 euros a 50 reales", "cena 20 euros"]) assert.equal(leerCambio(t), null, t);
+  // Lo de siempre sigue igual.
+  assert.deepEqual(leerCambio("vendí 100 usdt"), { que: "usdt", monto: 10000 });
+  assert.deepEqual(leerCambio("pasé 100 dólares a pesos"), { que: "usd", monto: 10000 });
+});
