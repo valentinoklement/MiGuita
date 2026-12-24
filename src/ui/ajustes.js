@@ -1,7 +1,7 @@
 // Pantallas de Ajustes: avisos, seguridad (PIN, huella, bloqueo), dólar, copias de seguridad y mis dispositivos.
 import { Art } from "../art/art.js";
 import { formatear } from "../logic/dinero.js";
-import { TIPOS, FUENTES, dolarDicho, nombreFuente, tipoBase, appDe, dolarElegido } from "../logic/dolar.js";
+import { TIPOS, FUENTES, dolarDicho, nombreFuente, tipoBase, appDe, dolarElegido, siVendes } from "../logic/dolar.js";
 import { APPS, nombreApp } from "../logic/precios.js";
 import { esc } from "./pantallas.js";
 import { tecladoPin, puntos } from "./bloqueo.js";
@@ -81,10 +81,11 @@ export function crearVistasAjustes(st, hoy, V) {
   function dolar() {
     const d = st.cfg.dolar;
     const v = dolarElegido(d, hoy, st.cotizaciones);
-    const app = appDe(d.tipo), deHoy = app && d.fuente !== "manual" && st.cotizaciones.find((c) => c.id === hoy + "|" + d.tipo);
+    // Con una app elegida, primero lo que te dan si vendés: el mismo número grande que en Inicio.
+    const app = appDe(d.tipo), vendes = app ? siVendes(v, d.tipo, st.cotizaciones) : 0;
     const origen = v ? (v.fuente === "manual" ? "cargado a mano" : nombreFuente(v.fuente) + (v.fecha === hoy ? " · hoy" : " · del " + v.fecha.split("-").reverse().join("/"))) : "";
     return back("Ajustes") + hdr("Ajustes", "Dólar", "", "dolar") +
-      crd(`<div class="sub">${esc(dolarDicho(d.tipo).replace(/^d/, "D"))}</div><div class="big std">${v ? formatear(v.valor) : "Sin valor"}</div>${deHoy?.compra ? `<div class="row f"><span>Si comprás, te lo cobra</span><span>${formatear(deHoy.valor)}</span></div><div class="row"><span>Si vendés, te da</span><span>${formatear(deHoy.compra)}</span></div>` : ""}<div class="sub">${v ? esc(origen) + (v.estimado ? " (estimado)" : "") : "Cargalo a mano o actualizá."}</div>` +
+      crd(`<div class="sub">${esc(dolarDicho(d.tipo).replace(/^d/, "D"))}</div><div class="big std">${v ? formatear(vendes || v.valor) : "Sin valor"}</div>${vendes ? `<div class="row f"><span>Si vendés, te da</span><span>${formatear(vendes)}</span></div><div class="row"><span>Si comprás, te lo cobra</span><span>${formatear(v.valor)}</span></div>` : ""}<div class="sub">${v ? esc(origen) + (v.estimado ? " (estimado)" : "") : "Cargalo a mano o actualizá."}</div>` +
         (d.tipo !== "fijo" && d.fuente !== "manual" ? `<div class="chips"><button class="pp" data-act="actualizarDolar">${st.dolarCargando ? "Buscando…" : "Actualizar ahora"}</button></div>` : "")) +
       (st.dolarPendiente ? crd(`<div class="msg">El dólar saltó de ${formatear(st.dolarPendiente.anterior)} a ${formatear(st.dolarPendiente.valor)}.</div><div class="sub">Es más de 30% de diferencia. ¿Lo usamos?</div>` +
         `<div class="chips"><button class="pp" data-act="confirmarDolar" aria-pressed="true">Sí, usarlo</button><button class="pp" data-act="descartarDolar">No</button></div>`) : "") +
@@ -97,7 +98,7 @@ export function crearVistasAjustes(st, hoy, V) {
       `<div class="quick"><div class="pp"><input class="field" data-act="dolarManual" value="${d.manual ? esc(formatear(d.manual, { moneda: "" })) : ""}" placeholder="por ejemplo 1.250" inputmode="decimal" aria-label="Valor del dólar a mano" maxlength="12"></div></div>` +
       (d.tipo !== "fijo" && d.fuente !== "manual" && !app ? crd(fila("Se actualiza solo", "Una vez por día, desde esta hora (o al abrir la app)", hora("dolarHora", d.hora, "Hora de actualización"), true)) : "") +
       lbl("Gastos en dólares de otro día") + chips("dolarConv", [["diaGasto", "Con el dólar de ese día"], ["hoy", "Con el de hoy"]], d.conversion, "Conversión") +
-      `<div class="hint">Se usa el precio de venta. Para anotar en dólares, elegí US$ al anotar un gasto.</div>`;
+      `<div class="hint">${vendes ? `Lo que anotás en dólares se pasa a pesos con el de comprar (${formatear(v.valor)}). Si sale de tus USDT o USDC, con lo que te dan al venderlos.` : "Se usa el precio de venta."} Para anotar en dólares, elegí US$ al anotar un gasto.</div>`;
   }
 
   /* ---------- copias ---------- */

@@ -14,7 +14,7 @@ import { RESPALDO, BILLETERAS, BILLETERA_GENERAL } from "../logic/categorias.js"
 import { sumarDias, cambiarMes, delMes, referencia, resumenMes, gastosPor, gastosPorDia, estadoMiguita, porDiaAgrupado } from "../logic/mes.js";
 import { infoRacha, apretado, PREMIOS } from "../logic/racha.js";
 import { estadoPresupuestos, estadoConPresupuestos, resumenDeudas, restante, fijosPorConfirmar, mesPendiente } from "../logic/plan.js";
-import { dolarElegido, aPesos, nombreTipo, dolarDicho, appDe } from "../logic/dolar.js";
+import { dolarElegido, siVendes, aPesos, nombreTipo, dolarDicho, appDe } from "../logic/dolar.js";
 import { mesParaMostrar } from "../logic/tumes.js";
 import { EN_PRUEBA } from "../logic/buzon.js";
 import { ICONO_BILLETERA } from "./importar.js";
@@ -108,13 +108,18 @@ export function crearVistas(st, hoy) {
     const desde = c.fecha === sumarDias(hoy, -1) ? "ayer" : "el " + c.fecha.slice(8, 10) + "/" + c.fecha.slice(5, 7);
     return Math.abs(c.parte) < 0.0005 ? "igual que " + desde : (c.pesos > 0 ? "subió " : "bajó ") + plata(entero(Math.abs(c.pesos))) + " desde " + desde;
   }
+  // El dólar con el que se hizo una cuenta. Con una app elegida es el de comprar, que no es el número grande de Inicio: se dice.
+  const dolarUsado = (c = dolarDe(hoy)) => (c ? formatear(c.valor) + (appDe(st.cfg.dolar.tipo) && siVendes(c, st.cfg.dolar.tipo, st.cotizaciones) ? " si comprás" : "") : "");
   // El dólar de la app que eligió (Belo, Binance…), siempre a la vista en Inicio. Solo si eligió una en Ajustes › Dólar.
+  // Grande va lo que le dan si vende, que es lo que hace quien tiene su plata ahí; comprar, en chico (pedido del usuario, 2026-12-24).
   function dolarFijo() {
     const tipo = st.cfg.dolar.tipo, app = appDe(tipo);
     if (!app) return "";
-    const c = dolarDe(hoy), hoyC = st.cfg.dolar.fuente !== "manual" && st.cotizaciones.find((x) => x.id === hoy + "|" + tipo);
+    const c = dolarDe(hoy), vendes = siVendes(c, tipo, st.cotizaciones);
+    // Sin ese dato se muestra el otro precio, y se dice cuál es: el número grande nunca cambia de significado callado.
+    const chico = !c ? "" : [vendes ? "si comprás, " + formatear(c.valor) : c.fuente === "manual" ? "" : "si comprás", c.estimado ? "del " + c.fecha.slice(8, 10) + "/" + c.fecha.slice(5, 7) : ""].filter(Boolean).join(" · ");
     return `<button class="dolar-fijo" data-act="abrir" data-v="dolar"><span>Dólar en ${esc(nombreApp(app))}</span>` +
-      (c ? `<b>${formatear(c.valor)}</b>` + (hoyC?.compra ? `<small>si vendés, ${formatear(hoyC.compra)}</small>` : c.estimado ? `<small>del ${c.fecha.slice(8, 10)}/${c.fecha.slice(5, 7)}</small>` : "") : `<small>${st.dolarCargando ? "buscando…" : "sin precio todavía"}</small>`) + `<i aria-hidden="true">›</i></button>`;
+      (c ? `<b>${formatear(vendes || c.valor)}</b>` + (chico ? `<small>${chico}</small>` : "") : `<small>${st.dolarCargando ? "buscando…" : "sin precio todavía"}</small>`) + `<i aria-hidden="true">›</i></button>`;
   }
 
   // Una plata nombrada dentro de una frase: «tus USDT», «tus dólares» o, si le puso otro nombre, «Belo» entre comillas.
@@ -199,9 +204,10 @@ export function crearVistas(st, hoy) {
     if (!varias) return `<button class="card pp tecard solo" data-act="abrir" data-v="resumen" aria-label="Ver de dónde sale lo que te queda"><span class="${clases}">${cuerpo}</span><span class="ver-res">${pie("Ver el detalle")}</span></button>`;
     const proxima = vs[(pos + 1) % vs.length];
     // El detalle del «Te queda» está en Resumen: va con todo junto o, si no está a la vista, con los pesos. De los pesos se va a corregirlos.
-    const [donde, texto] = vista === "total" || (vista === "pesos" && !vs.includes("total")) ? ["resumen", "Ver el detalle"] : vista === "pesos" ? ["plata", "Mis pesos"] : ["platas", "Ver mis platas"];
+    const [ir, texto] = vista === "total" || (vista === "pesos" && !vs.includes("total")) ? [`data-act="abrir" data-v="resumen"`, "Ver el detalle"] :
+      vista === "pesos" ? [`data-act="corregirPlata"`, "Corregir mis pesos"] : [`data-act="abrir" data-v="platas"`, "Ver mis platas"];
     return `<div class="card pp tecard solo"><button class="plata-toca" data-act="plataSig" aria-label="Mostrando ${nombreDe(vista)}, ${numero}. Tocá para ver ${nombreDe(proxima)}"><span class="${clases}">${cuerpo}</span></button>` +
-      `<button class="ver-res" data-act="abrir" data-v="${donde}">${pie(texto)}</button></div>`;
+      `<button class="ver-res" ${ir}>${pie(texto)}</button></div>`;
   }
 
   /* ---------- Inicio ---------- */
@@ -417,7 +423,7 @@ export function crearVistas(st, hoy) {
     const fila2 = (t, v, primera) => `<div class="row${primera ? " f" : ""}"><span>${t}</span><span>${v}</span></div>`;
     // Lo que falta pagar de la tarjeta ya tiene destino: no entra en lo que se puede gastar por día.
     const porDia = (() => { const usar = !actual ? 0 : d ? d.queda - d.debeTarjeta : r.teQueda; return usar > 0 ? `<div class="sub">Podés gastar ${plata(Math.floor(usar / r.faltan / 100) * 100)} por día hasta fin de mes.</div>` : ""; })();
-    const enDolares = (() => { const v = dolarDe(referencia(st.mes, hoy)); return v && r.gastos ? `<div class="sub">≈ ${formatear(Math.round(r.gastos * 100 / v.valor), { moneda: "US$ ", oculto: st.cfg.ocultar }).replace(/,\d\d$/, "")} gastados · ${esc(dolarDicho(st.cfg.dolar.tipo))} ${formatear(v.valor)}</div>` : ""; })();
+    const enDolares = (() => { const v = dolarDe(referencia(st.mes, hoy)); return v && r.gastos ? `<div class="sub">≈ ${formatear(Math.round(r.gastos * 100 / v.valor), { moneda: "US$ ", oculto: st.cfg.ocultar }).replace(/,\d\d$/, "")} gastados · ${esc(dolarDicho(st.cfg.dolar.tipo))} ${dolarUsado(v)}</div>` : ""; })();
     let h = back("Inicio") + hdr(mesNav(), "Resumen", estadoDelMes(st.mes, r), "resumen") + (d ?
       crd(lbl("De dónde sale lo que te queda") + (d.tenias > 0 ? fila2(cp ? "Tenías, al precio de hoy" : "Empezaste con", plata(d.tenias), true) : "") +
         (d.entro ? fila2("Te entró", plata(d.entro, { signo: true }), d.tenias <= 0) : "") + (d.gasto ? fila2("Gastaste", plata(-d.gasto), d.tenias <= 0 && !d.entro) : "") +
@@ -508,7 +514,7 @@ export function crearVistas(st, hoy) {
         ir("notif", "Notificaciones", n.cantidad ? n.cantidad + (n.cantidad === 1 ? " aviso" : " avisos") + " por día · " + (n.forma === "sonido" ? "con sonido" : "en silencio") : "Sin avisos", '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20h4"/>', true) +
         ir("personalizacion", "Personalización", "Tema, billetera, categorías y medios de pago", '<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="15.5" cy="10" r="1"/><path d="M12 21c-1.5 0-2-1-2-2s1-2 2-2h2a5 5 0 0 0 5-4"/>') +
         ir("seguridad", "Seguridad", st.seguridad ? (st.seguridad.modo === "clave" ? "Contraseña" : "PIN") + (st.seguridad.huella ? " y huella" : "") + " · datos cifrados" : "Sin PIN", '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>') +
-        ir("dolar", "Dólar", nombreTipo(st.cfg.dolar.tipo) + (d ? " · " + formatear(d.valor) : " · sin valor") + (st.cfg.dolar.fuente === "manual" || st.cfg.dolar.tipo === "fijo" ? " · a mano" : " · se actualiza solo"), '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c0-2-6-2-6 0s6 2 6 4.5-6 2.5-6 0"/>')) +
+        ir("dolar", "Dólar", nombreTipo(st.cfg.dolar.tipo) + (d ? " · " + formatear((appDe(st.cfg.dolar.tipo) && siVendes(d, st.cfg.dolar.tipo, st.cotizaciones)) || d.valor) : " · sin valor") + (st.cfg.dolar.fuente === "manual" || st.cfg.dolar.tipo === "fijo" ? " · a mano" : " · se actualiza solo"), '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c0-2-6-2-6 0s6 2 6 4.5-6 2.5-6 0"/>')) +
       crd(lbl("Tus datos") +
         ir("copias", "Copias y Excel", cp.ultima ? "Última: " + new Date(cp.ultima).toLocaleDateString("es-AR") : "Todavía no hiciste ninguna", '<path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/>', true) +
         ir("dispositivos", "Usar en otro dispositivo", st.cfg.vinculo ? (st.cfg.vinculo.error ? "Conectado · sin conexión" : "Conectado · todo al día") : "Celu y compu con los mismos datos", '<rect x="2" y="5" width="13" height="10" rx="2"/><path d="M5 19h7"/><rect x="17" y="9" width="5" height="10" rx="1.5"/>') +
@@ -539,24 +545,27 @@ export function crearVistas(st, hoy) {
     // Corregir el número es lo menos común: queda abajo, sin fondo y con el campo a un toque. La primera vez, en cambio, es lo primero.
     const corrigiendo = !s || st.plataCorregir || !!st.plataError;
     const hayOtras = limpiarPlatas(st.cfg.platas).items.length > 0;
+    // Quien vino a corregir (desde Mis platas, la tarjeta de Inicio o Resumen) lo encuentra primero, con el campo abierto (2026-12-24).
+    const vinoACorregir = !!s && !!st.plataDesde;
     const debe = s ? enElMes(s, st.movs, hoy.slice(0, 7), st.metas, idsTarjeta()).tarjeta.debe : 0;
     // La tarjeta va debajo, aparte: no se resta de lo de arriba (sigue en tu plata hasta que la pagues).
     const filas = !s ? "" : `<div class="row f"><span>${s.implicito ? "Según lo que anotaste, tenés" : "Tenés ahora"}</span><span>${plata(ahora)}</span></div>` +
       (apartado(s, st.metas) ? `<div class="row"><span>Guardado para tus metas</span><span>${plata(apartado(s, st.metas))}</span></div><div class="row"><span>${hayOtras ? "Pesos para usar" : "Te queda"}</span><span>${plata(podesUsar(s, st.movs, st.metas))}</span></div>` : "") +
       (hayOtras && respaldoDe(st.cfg.platas) ? `<div class="sub">Cuando no te alcanzan los pesos, lo que falta sale de ${esc(deTus(respaldoDe(st.cfg.platas)))}.</div>` : "") +
       (debe ? `<div class="row"><span>Tarjeta por pagar</span><span>${plata(debe)}</span></div><div class="sub">${TARJETA_SIGUE}</div>` : "");
-    const campo = `<div class="sub">${s ? "Poné lo que tenés de verdad y sigo desde ahí." : "Sumá los pesos que tenés en Mercado Pago, en el banco y en efectivo. Desde ahí te resto cada gasto y te sumo cada ingreso."}</div>` +
+    const campo = `<div class="sub">${s ? "Poné " + (hayOtras ? "los pesos que tenés" : "lo que tenés") + " de verdad" + (apartado(s, st.metas) ? ", contando lo que guardaste para tus metas," : "") + " y sigo desde ahí." : "Sumá los pesos que tenés en Mercado Pago, en el banco y en efectivo. Desde ahí te resto cada gasto y te sumo cada ingreso."}</div>` +
       `<div class="quick"><div class="pp${st.plataError ? " err" : ""}"><input class="field" data-act="plataMonto" value="${esc(st.plataTexto || "")}" placeholder="por ejemplo 30.000" inputmode="decimal" aria-label="Cuánta plata tenés hoy" maxlength="16"></div><button class="btn pp anotar" data-act="plataGuardar">${s && !s.implicito ? "Corregir" : "Guardar"}</button></div>` +
       (st.plataError ? `<div class="msg" role="alert">${esc(st.plataError)}</div>` : "");
     const cuanto = crd(lbl(s ? (hayOtras ? "Tus pesos" : "Tu plata") : hayOtras ? "¿Cuántos pesos tenés hoy?" : "¿Cuánta plata tenés hoy?") + filas +
-      (corrigiendo ? campo : `<button class="plata-corregir" data-act="corregirPlata">¿No coincide con lo que tenés? Corregilo</button>`), s ? "plata-sec" : "");
+      (corrigiendo ? campo : `<button class="plata-corregir" data-act="corregirPlata">¿No coincide con lo que tenés? Corregilo</button>`), s && !vinoACorregir ? "plata-sec" : "");
     const cadaMes = fijos.map((f) => opcion("plataFijo", f.id, esc(f.nombre), plata(f.monto, f.moneda === "USD" ? { moneda: "US$ " } : {}) + " · día " + f.dia + (f.activo ? "" : " · pausado"))).join("") +
       opcion("plataFijo", "", fijos.length ? "Sumar otro que cobro todos los meses" : "¿Cobrás algo todos los meses?", "Un sueldo, una jubilación, un alquiler. Lo cargás una vez y te pregunto cuánto fue.");
     const entro = crd(`<b class="entro-t">¿Te entró plata?</b><div class="sub">Una changa, un bono, lo que te transfirieron o tu sueldo. Se suma a lo que tenés.</div>` +
-      `<button class="btn pp w grande${s ? "" : " alt"}" data-act="cargarIngreso">Anotar lo que entró</button>` + cadaMes, "entro");
+      `<button class="btn pp w grande${s && !vinoACorregir ? "" : " alt"}" data-act="cargarIngreso">Anotar lo que entró</button>` + cadaMes, "entro");
     // Con la plata ya cargada, lo más común es que haya entrado algo; la primera vez, lo primero es decir cuánto hay.
     const otras = crd(opcion("abrir", "platas", "Dólares, cripto e inversiones", "Lo que tengas en otro lado, a un toque desde Inicio.").replace("srow rowb", "srow f rowb"));
-    return back("Inicio") + hdr("Tu plata", "Mi plata", "", "plata") + (st.dudaPlata ? dudaPlata() : "") + (s ? entro + cuanto : cuanto + entro) + otras;
+    return back({ platas: "Mis platas", resumen: "Resumen" }[st.plataDesde] || "Inicio") + hdr("Tu plata", vinoACorregir && hayOtras ? "Mis pesos" : "Mi plata", "", "plata") +
+      (st.dudaPlata ? dudaPlata() : "") + (s && !vinoACorregir ? entro + cuanto : cuanto + entro) + otras;
   }
 
   /* ---------- Personalización ---------- */
@@ -703,7 +712,7 @@ export function crearVistas(st, hoy) {
     // Lo que sale de una plata vale en pesos lo que vale ahí (los USDT, lo que da su app), no el dólar de Ajustes: es lo que se va a anotar.
     const suPrecio = suPlata && suPlata.tipo !== "usd" && usd && !igual ? Math.round(precioDe(suPlata, dolarDe(hoy)?.valor || 0, st.cfg.precios || {}) * 100) : 0;
     const enPesosTxt = !usd ? cuenta : suPrecio ? "≈ " + formatear(aPesos(total, suPrecio)) + " · " + etiquetaDe(suPlata).trim() + " a " + formatear(suPrecio)
-      : cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + formatear(cot.valor) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Ajustes › Dólar";
+      : cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + dolarUsado(cot) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Ajustes › Dólar";
 
     return `<div class="sheet-bg" data-act="fondo"><div class="sheet" role="dialog" aria-modal="true" aria-label="${editar ? "Editar movimiento" : "Anotar un " + s.tipo}">` +
       `<button class="back" data-act="cerrarHoja">‹ Cancelar</button>` +
@@ -755,5 +764,5 @@ export function crearVistas(st, hoy) {
 
   return { deTus, inicio, cartelInstalar, movimientos, idsTarjeta, movsGasto, comprasTarjeta, resumen, racha, festejo, mas, cargarPlata, personalizacion, hayEjemplo, categorias, editarCat, elegirIconoCat, dibujoCat, aprendidas, hoja, nombreCat, iconoCat: iconoDe, cambioTexto, entero, nombreMedio, nombreDia, mesTexto, plata, motivosApretado, estadoDelMes,
     guia, ayuda, ayudaHoja,
-    ayudas: { back, hdr, lbl, crd, chips, interruptor, preg } };
+    dolarUsado, ayudas: { back, hdr, lbl, crd, chips, interruptor, preg } };
 }

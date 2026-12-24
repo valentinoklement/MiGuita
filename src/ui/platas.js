@@ -6,6 +6,7 @@ import { plataDe } from "../logic/respaldo.js";
 import { pluralDivisa } from "../logic/divisas.js";
 import { APPS, MERCADOS, nombreApp, textoCantidad } from "../logic/precios.js";
 import { dolarElegido, dolarDicho } from "../logic/dolar.js";
+import { podesUsar, saldoEfectivo, apartado } from "../logic/saldo.js";
 import { esc } from "./pantallas.js";
 
 export function crearVistasPlatas(st, hoy, V) {
@@ -22,14 +23,16 @@ export function crearVistasPlatas(st, hoy, V) {
     const donde = x?.donde ? " · en " + esc(nombreApp(x.donde)) : x?.tipo === "acc" ? " · " + nombreMercado(x.mercado) : "";
     // Con varias monedas o acciones: el total arriba y cada una con su cantidad y lo que vale.
     const cosas = x?.cosas ? detalleDe(x, d, precios()).map((c) => `<small class="cosa"><span>${st.cfg.ocultar ? "•••••" : textoCantidad(c.n)} ${esc(c.t)}</span><span>${c.pesos === null ? "sin precio" : plata(V.entero(c.pesos))}</span></small>`).join("") : "";
-    const sub = id === "total" ? "Todo junto: la suma de las que están prendidas" : id === "pesos" ? "Lo que tenés en pesos. Baja y sube con lo que anotás" :
+    // Los pesos, con el mismo número que en Inicio. Tocarlos lleva a corregirlos, como cualquier otra plata.
+    const saldo = saldoEfectivo(st.cfg.saldo, st.movs), pesos = id === "pesos" ? podesUsar(saldo, st.movs, st.metas) : null;
+    const sub = id === "total" ? "Todo junto: la suma de las que están prendidas" : id === "pesos" ? (pesos === null ? "Tocá para poner cuántos tenés" : plata(pesos) + (apartado(saldo, st.metas) ? ", sin lo de tus metas" : "") + " · baja y sube con lo que anotás") :
       (x.cosas ? (v === null ? "Falta traer el precio" : plata(V.entero(v)) + (sinPrecio(x, d, precios()).length ? " · falta sumar " + sinPrecio(x, d, precios()).join(", ") : "")) : monto(x) + (enOtraMoneda(x) && v !== null ? " · ≈ " + plata(V.entero(v)) : "")) + donde +
       (p.respaldo === id ? " · de acá sale lo que gastás cuando no alcanzan los pesos" : "");
     const dato = `<b>${nombre}</b><small>${sub}</small>${cosas}${cambio ? `<small>${cambio[0].toUpperCase() + cambio.slice(1)}</small>` : ""}`;
     const clase = id === "total" ? "pd-total" : id === "pesos" ? "pd-pesos" : "pd-" + x.color;
     const flecha = (delta, t, que) => `<button class="pp ord" data-act="plataMover" data-v="${esc(id)}|${delta}" aria-label="${que} ${nombre}">${t}</button>`;
     return `<div class="plata-row${i ? "" : " f"}"><i class="pd ${clase}" aria-hidden="true"></i>` +
-      (x ? `<button class="plata-nombre rowb" data-act="plataEditar" data-v="${esc(id)}">${dato}</button>` : `<span class="plata-nombre">${dato}</span>`) +
+      (x ? `<button class="plata-nombre rowb" data-act="plataEditar" data-v="${esc(id)}">${dato}</button>` : id === "pesos" ? `<button class="plata-nombre rowb" data-act="corregirPlata">${dato}</button>` : `<span class="plata-nombre">${dato}</span>`) +
       `<div class="plata-ctrl">${i ? flecha(-1, "↑", "Subir") : ""}${i < p.orden.length - 1 ? flecha(1, "↓", "Bajar") : ""}${interruptor("plataVer", !p.ocultas.includes(id), "Mostrar " + nombre + " en Inicio", id)}</div></div>`;
   }
 
@@ -42,12 +45,12 @@ export function crearVistasPlatas(st, hoy, V) {
     const hora = Math.max(0, ...Object.values(precios()).map((y) => y.t || 0));
     return back("Inicio") + hdr("Tu plata", "Mis platas", "", "platas") +
       (p.items.length ? crd(lbl("En Inicio, en este orden") + p.orden.map((id, i) => fila(p, id, i)).join("")) +
-        `<div class="hint">Tocando el número de Inicio pasás de una a otra. Con las flechitas elegís el orden y con el interruptor, cuáles se ven.</div>` :
+        `<div class="hint">Tocá una para corregir cuánto tenés. Con las flechitas elegís el orden y con el interruptor, cuáles se ven. En Inicio, tocando el número pasás de una a otra.</div>` :
         crd(`<div class="empty vacio-m">${Art.platasTodo().replace("<svg", '<svg style="width:150px;margin:0 auto"')}<b>¿Tenés plata en otro lado?</b><span>USDT, dólares, cripto, acciones… Poné cuánto tenés y la app te dice cuánto vale en pesos cada día.</span></div>`)) +
       (conPrecio ? `<div class="chips precios-fila"><button class="pp" data-act="actualizarPrecios">${st.preciosCargando ? "Buscando precios…" : "Actualizar precios"}</button>${hora ? `<span class="sub">Los últimos son del ${new Date(hora).toLocaleString("es-AR", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", " a las")}</span>` : ""}</div>` +
         (st.preciosError ? `<div class="msg" role="alert">${esc(st.preciosError)}</div>` : "") : "") +
       lbl("Sumar") + sumar +
-      (usaDolar ? `<div class="hint">${d ? "Lo que está en dólares" + (otraMoneda ? " o en otra moneda" : "") + " se pasa a pesos con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " (" + formatear(d) + "). Lo cambiás en Ajustes › Dólar." : "Para sumarlas falta el valor del dólar: cargalo en Ajustes › Dólar."}</div>` : "");
+      (usaDolar ? `<div class="hint">${d ? "Lo que está en dólares" + (otraMoneda ? " o en otra moneda" : "") + " se pasa a pesos con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " (" + V.dolarUsado() + "). Lo cambiás en Ajustes › Dólar." : "Para sumarlas falta el valor del dólar: cargalo en Ajustes › Dólar."}</div>` : "");
   }
 
   // Dónde está: con eso la app sabe a qué precio pasarlo a pesos.

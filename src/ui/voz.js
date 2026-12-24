@@ -58,7 +58,7 @@ export function crearVistasVoz(st, V) {
       crd(r.items.map(fila).join("")) +
       (entro ? `<div class="row f total-v"><span>Entró</span><span class="pos-v">+${formatear(entro, { moneda: "$" })}</span></div>` : "") +
       (salio ? `<div class="row f total-v"><span>Salió</span><span>-${formatear(salio, { moneda: "$" })}</span></div>` : "") +
-      (hayUsd ? `<div class="sub">${d ? "Lo que está en dólares se suma con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + ": " + formatear(d) + "." : "Falta sumar lo que está en dólares: todavía no tengo su valor."}</div>` : "") +
+      (hayUsd ? `<div class="sub">${d ? "Lo que está en dólares se suma con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + ": " + V.dolarUsado() + "." : "Falta sumar lo que está en dólares: todavía no tengo su valor."}</div>` : "") +
       (r.error ? `<div class="msg" role="alert">${esc(r.error)}</div>` : "") +
       `<div class="relleno"></div>` + grande("variosAnotar", r.items.length === 1 ? "Anotarlo" : `Anotar los ${r.items.length}`) +
       chico("variosCancelar", r.voz ? "Hablar de nuevo" : "Cancelar");

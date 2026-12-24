@@ -136,3 +136,52 @@ test("ningún nombre ajeno se dibuja como HTML", async () => {
   assert.ok(VPL.plataEd().includes("cena 15 usdt"));
   limpio("los USDT sin elegir", VPL.plataEd());
 });
+
+test("el dólar de la app: grande va lo que te dan si vendés, y si falta ese dato se dice cuál es", async () => {
+  const st = estado(), V = crearVistas(st, hoy), ver = () => V.inicio().match(/<button class="dolar-fijo".*?<\/button>/s)[0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  st.grupos = [];
+  st.cfg.dolar = { ...st.cfg.dolar, tipo: "cripto:belo", fuente: "dolarapi", manual: 0 };
+  const cot = (fecha, compra) => ({ id: fecha + "|cripto:belo", fecha, tipo: "cripto:belo", valor: 175800, ...(compra && { compra }), fuente: "criptoya", hora: "09:00" });
+  st.cotizaciones = [cot(hoy, 173700)];
+  assert.equal(ver(), "Dólar en Belo $1.737 si comprás, $1.758 ›");
+  assert.match(V.inicio(), /<b>\$1\.737<\/b><small>si comprás, \$1\.758<\/small>/, "el de vender es el grande");
+  // Donde se usa el de comprar para hacer una cuenta, se dice: no puede haber dos precios distintos con el mismo nombre.
+  assert.match(V.resumen(), /gastados · dólar cripto de Belo \$1\.758 si comprás</);
+  st.cotizaciones = [cot("2026-11-14", 173700)];
+  assert.equal(ver(), "Dólar en Belo $1.737 si comprás, $1.758 · del 14/11 ›", "sin internet, el último, con su fecha");
+  st.cotizaciones = [cot(hoy)];
+  assert.equal(ver(), "Dólar en Belo $1.758 si comprás ›");
+  st.cfg.dolar.fuente = "manual"; st.cfg.dolar.manual = 170000;
+  assert.equal(ver(), "Dólar en Belo $1.700 ›");
+  st.cfg.dolar.fuente = "dolarapi"; st.cotizaciones = []; st.cfg.dolar.manual = 0;
+  assert.equal(ver(), "Dólar en Belo sin precio todavía ›");
+});
+
+test("en Mis platas los pesos se tocan como cualquier otra, con el mismo número que en Inicio", async () => {
+  const { crearVistasPlatas } = await import("../src/ui/platas.js");
+  const st = estado(), V = crearVistas(st, hoy), VPL = crearVistasPlatas(st, hoy, V);
+  st.movs = []; st.cfg.precios = {}; st.cfg.vistaPlata = "pesos";
+  st.cfg.platas = { items: [{ id: "u", tipo: "usdt", nombre: "USDT", moneda: "USD", monto: 20553, donde: "belo", color: 1, fecha: hoy }], respaldo: "u" };
+  const fila = () => VPL.platas().match(/<button class="plata-nombre rowb" data-act="corregirPlata">.*?<\/button>/s)?.[0] || "";
+  assert.match(fila(), /Pesos.*Tocá para poner cuántos tenés/s, "sin nada cargado también se puede");
+  st.cfg.saldo = { monto: 90000000, ts: 5, fecha: hoy, listo: true, vistas: 16315852 };
+  st.metas = [{ id: "a", nombre: "Viaje", moneda: "ARS", objetivo: 0, ahorrado: 16315852, ts: 1 }];
+  assert.ok(fila().includes("$736.841,48, sin lo de tus metas · baja y sube"), fila());
+  assert.ok(V.inicio().includes(">$736.841,48</span>"), "el mismo que en Inicio");
+  assert.match(V.inicio(), /<button class="ver-res" data-act="corregirPlata"><span>Corregir mis pesos/);
+  // Viniendo a corregir, eso va primero y con el campo abierto; por «Me entró plata» sigue primero lo que entró.
+  const orden = () => { const h = V.cargarPlata(); return [h.indexOf('data-act="cargarIngreso"'), h.indexOf('data-act="plataMonto"'), h]; };
+  let [entro, campo, h] = orden();
+  assert.ok(entro > 0 && campo === -1 && h.includes("plata-sec") && h.includes("‹ Inicio"));
+  st.plataDesde = "platas"; st.plataCorregir = true;
+  [entro, campo, h] = orden();
+  assert.ok(campo > 0 && campo < entro && !h.includes("plata-sec") && h.includes("‹ Mis platas") && h.includes("Mis pesos"));
+  assert.ok(h.includes("contando lo que guardaste para tus metas"), "ese número lleva adentro lo de las metas");
+  st.metas = []; assert.ok(!V.cargarPlata().includes("contando lo que guardaste") && fila().includes("$900.000 · baja y sube"));
+  // Sin plata cargada el número sale de lo anotado: lo de las metas no está restado, así que no se dice.
+  const cargada = st.cfg.saldo; delete st.cfg.saldo; st.metas = [{ id: "a", nombre: "Viaje", moneda: "ARS", objetivo: 0, ahorrado: 100, ts: 1 }];
+  st.movs = [{ id: "i", tipo: "ingreso", monto: 5000000, detalle: "", categoria: "sueldo", medio: "", fecha: hoy, ts: 1, mod: 1 }];
+  assert.ok(fila().includes("$50.000 · baja y sube"), fila());
+  st.cfg.saldo = cargada; st.movs = [];
+  st.cfg.ocultar = true; assert.ok(!VPL.platas().includes("$900.000"), "con los montos ocultos no se ve");
+});

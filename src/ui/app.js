@@ -49,7 +49,7 @@ import { hayHuella, registrarHuella } from "./huella.js";
 import { crearVistasPrimera, instalada, navegadorActual } from "./primera.js";
 import { crearVistasVoz } from "./voz.js";
 import { resumenParaIA } from "../logic/analisis.js";
-import { hayQuePreguntar, anotadoAntes, saldoDesde, podesUsar, saldoEfectivo, porQueNoCuenta, plataNueva, sumarPesos, sumarAMeta, ahorrosAlDia, responderAhorro, sacarDeMeta, gastoDeMetaAparte } from "../logic/saldo.js";
+import { hayQuePreguntar, anotadoAntes, saldoDesde, podesUsar, tuPlata, apartado, saldoEfectivo, porQueNoCuenta, plataNueva, sumarPesos, sumarAMeta, ahorrosAlDia, responderAhorro, sacarDeMeta, gastoDeMetaAparte } from "../logic/saldo.js";
 
 const PESTANAS = [["inicio", "Inicio"], ["plan", "Mis cuentas"], ["grupos", "Grupos"], ["mas", "Ajustes"]];
 const TAB_DE = { mudanza: "inicio", movimientos: "inicio", resumen: "inicio", racha: "inicio", tuMes: "inicio", platas: "inicio", plataEd: "inicio", personalizacion: "mas", categorias: "mas", editarCat: "mas", elegirIconoCat: "mas", dibujoCat: "mas", aprendidas: "mas", form: "plan",
@@ -464,13 +464,19 @@ function tarjetaElegida(id, nombreNuevo) {
   return st.tarjetas.some((t) => t.id === id) ? id : null;
 }
 
+// «Mi plata» se abre para anotar lo que entró o, con desde (la pantalla de la que se viene), para corregir cuánto hay: ahí eso va primero.
+function prepararPlata(desde = "") {
+  st.plataDesde = desde; st.plataCorregir = !!desde;
+  st.dudaPlata = null; st.plataTexto = ""; st.plataError = "";
+}
 // Guarda cuánta plata tiene la persona y vuelve a donde estaba, para ver cómo quedó el número.
 // previos: lo ya anotado que con ese número queda adentro (ver plataNueva en saldo.js).
 function fijarPlata(saldo, previos = []) {
   sinTocarLaPlata(() => { previos.forEach((m) => guardarMov({ ...m, previo: true, mod: Date.now() })); ponerSaldo(saldo); });
   st.plataTexto = ""; st.plataError = ""; st.dudaSaldo = null; st.dudaPlata = null;
   const q = teQueda();
-  mostrarAviso("Listo. " + (q < 0 ? "Estás abajo " : "Te queda ") + V.plata(Math.abs(q)));
+  // Con otras platas, «Te queda» es todo junto: se nombran los pesos, para que se vea el número que se acaba de escribir.
+  mostrarAviso((limpiarPlatas(st.cfg.platas).items.length ? "Listo: tenés " + V.plata(tuPlata(saldo, st.movs)) + " en pesos" + (apartado(saldo, st.metas) ? ", contando lo de tus metas. " : ". ") : "Listo. ") + (q < 0 ? "Estás abajo " : "Te queda ") + V.plata(Math.abs(q)));
   return volver();
 }
 
@@ -1596,7 +1602,7 @@ raiz.addEventListener("click", (e) => {
   if (!["borrarMov", "borrarTodo", "borrarPlan", "borrarG", "plataBorrar", "quitarPin", "aplicarCopia", "desconectarGrupo", "desconectarVinculo", "apagarAvisos", "olvidarTodo"].includes(act)) st.confirmar = "";
   switch (act) {
     case "ir": history.replaceState({ p: v }, ""); st.pantalla = v; st.error = ""; scrollTo(0, 0); break;
-    case "abrir": if (v === "tutorial") { st.tutorialPaso = 0; st.tutorialDesde = ""; } if (v === "plata") { st.dudaPlata = null; st.plataCorregir = false; } abrir(v); if (v === "dispositivos") prepararVinculo(); break;
+    case "abrir": if (v === "tutorial") { st.tutorialPaso = 0; st.tutorialDesde = ""; } if (v === "plata") prepararPlata(); abrir(v); if (v === "dispositivos") prepararVinculo(); break;
     case "volver": return volver();
     case "mes": st.mes = cambiarMes(st.mes, +v); break;
     case "ocultar": ponerConfig("ocultar", !st.cfg.ocultar); break;
@@ -2054,8 +2060,8 @@ raiz.addEventListener("click", (e) => {
       st.form.desdePlata = true;
       break;
     case "corregirPlata":
+      if (st.pantalla !== "plata") { prepararPlata(st.pantalla); abrir("plata"); }
       st.plataCorregir = true; st.dudaPlata = null;
-      if (st.pantalla !== "plata") abrir("plata");
       dibujar();
       raiz.querySelector('[data-act="plataMonto"]')?.focus();
       return;

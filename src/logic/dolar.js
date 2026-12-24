@@ -87,6 +87,13 @@ export function dolarElegido(cfg, fecha, cotizaciones) {
   return valorPara(fecha, cfg.tipo, cotizaciones, cfg.manual);
 }
 
+// Lo que te dan si vendés, según la misma cotización que se está usando (elegido: lo que devolvió dolarElegido). 0 si no se sabe:
+// lo cargado a mano, o un día en que no hay precio de esa app. Es solo para mostrarlo: los gastos en dólares se pasan a pesos con elegido.valor.
+export function siVendes(elegido, tipo, cotizaciones) {
+  if (!elegido || elegido.fuente === "manual") return 0;
+  return cotizaciones.find((c) => c.tipo === tipo && c.fecha === elegido.fecha && c.valor === elegido.valor)?.compra || 0;
+}
+
 // Dólares (centavos) a pesos (centavos).
 export const aPesos = (usd, valor) => Math.round(usd * valor / 100);
 

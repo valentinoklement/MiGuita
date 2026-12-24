@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url";
 import { codificar } from "../src/logic/grupos.js";
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url));
-const PUERTO = 8131, BASE = `http://localhost:${PUERTO}/`;
+// Para tardar menos se pueden correr por partes, todas a la vez, cada una con su Chrome: PARTE=1/4, PARTE=2/4… Entre todas son todos.
+const [PARTE, PARTES] = (process.env.PARTE || "1/1").split("/").map(Number);
+const PUERTO = 8130 + PARTE, BASE = `http://localhost:${PUERTO}/`;
 const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 const IPHONE = (v) => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${v} Mobile/15E148 Safari/604.1`;
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" };
@@ -151,7 +153,8 @@ async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios
   return c;
 }
 
-const paso = (nombre, fn) => test(nombre, { skip: RUTA ? false : "No encontré Chrome" }, fn);
+let cual = 0;
+const paso = (nombre, fn) => { if (cual++ % PARTES === PARTE - 1) test(nombre, { skip: RUTA ? false : "No encontré Chrome" }, fn); };
 // Un fijo creado hoy con un día que ya pasó empieza el mes que viene: para probarlo se hace de cuenta que arrancó antes.
 const fijosDesdeAntes = (c) => c.ev(`new Promise((ok, mal) => { const r = indexedDB.open("miguita"); r.onerror = mal; r.onsuccess = () => { const t = r.result.transaction("fijos", "readwrite"), o = t.objectStore("fijos"); o.getAll().onsuccess = (e) => { for (const f of e.target.result) o.put({ ...f, desde: "2020-01" }); }; t.oncomplete = ok; t.onerror = mal; }; })`);
 
@@ -617,7 +620,7 @@ paso("platas en cripto y acciones: el total es el pan, el valor sale del precio 
   await c.ev(`(() => { const e = document.querySelector("[data-act=dolarApp]"); e.value = "belo"; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await c.ve(/Si vendés, te da\s+\$1\.700/);
   await c.clic(".nav [data-v=inicio]");
-  await c.ve(/Dólar en Belo\s+\$1\.750\s+si vendés, \$1\.700/);
+  await c.ve(/Dólar en Belo\s+\$1\.700\s+si comprás, \$1\.750/);
   // USDT en Belo (la app ya viene elegida): vale lo que Belo da.
   await c.clic("[data-act=abrir][data-v=platas]"); await c.boton("+ USDT");
   assert.equal(await c.ev(`document.querySelector("[data-act=platDonde]").value`), "belo");
@@ -783,6 +786,88 @@ paso("plata en USDT: se gasta primero de los pesos y lo que falta sale solo de l
   assert.ok(Math.abs(nafta.cub.n - 2000) < 1e-6, "y cuántos USDT fueron");
   assert.equal(cobro.previo, true); assert.equal(cobro.aPlata.n, 10000);
   await c.cerrar();
+});
+
+paso("corregir los pesos: desde Mis platas y desde la tarjeta de Inicio se llega directo al campo, y los USDT no se tocan", async () => {
+  for (const [ancho, alto, letra] of [[375, 812, ""], [320, 640, "enorme"]]) {
+    const c = await celu({ ancho, alto, letra, precios: true });
+    await c.empezar();
+    await cargarPlata(c, 800000);
+    await dolarDeBelo(c);
+    await entra(c, "el dólar de Belo en Inicio");
+    await sumarUsdt(c, 200);
+    await c.clic("[data-act=respaldoSi]");
+    // El campo está arriba de todo, a la vista, con el cursor puesto.
+    const campoListo = async (donde) => {
+      assert.equal(await c.ev(`document.activeElement?.dataset.act`), "plataMonto", donde + ": el cursor en el campo");
+      assert.ok(await c.ev(`(() => { const q = document.querySelector("[data-act=plataMonto]").getBoundingClientRect(), b = document.querySelector("[data-act=cargarIngreso]").getBoundingClientRect(), n = document.querySelector(".nav").getBoundingClientRect(); return q.top >= 0 && q.bottom <= n.top && q.top < b.top; })()`), donde + ": el campo se ve y va primero");
+      await entra(c, donde);
+    };
+    // Desde Mis platas: se toca «Pesos», se corrige y se vuelve ahí, con el número nuevo.
+    await c.clic("[data-act=abrir][data-v=platas]");
+    await c.ve(/Pesos\s+\$800\.000 · baja y sube con lo que anotás/);
+    await entra(c, "Mis platas");
+    await c.clic(".plata-nombre[data-act=corregirPlata]");
+    await campoListo("corregir desde Mis platas");
+    await c.ve(/‹ Mis platas/);
+    await c.escribir("[data-act=plataMonto]", "abc"); await c.clic("[data-act=plataGuardar]");
+    await c.ve(/Escribilo con números/);
+    await c.escribir("[data-act=plataMonto]", "700.000,50"); await c.clic("[data-act=plataGuardar]");
+    await esperaAviso(c, /Listo: tenés \$700\.000,50 en pesos\. Te queda \$1\.040\.00[01]$/);
+    await c.ve(/En Inicio, en este orden/i);
+    await c.ve(/Pesos\s+\$700\.000,50 · baja y sube/);
+    await c.ve(/USDT 200 ·/);
+    await entra(c, "el cartelito en Mis platas");
+    // Desde la tarjeta de Inicio, y vuelve a Inicio. Sin escribir nada, volver no cambia nada.
+    await c.clic("[data-act=volver]");
+    assert.equal(await vistaPlata(c, "Pesos"), "$700.000,50");
+    assert.equal(await c.ev(`document.querySelector(".ver-res").innerText.split("\\n")[0]`), "Corregir mis pesos");
+    await entra(c, "los pesos en Inicio");
+    await c.clic(".ver-res");
+    await campoListo("corregir desde Inicio");
+    assert.equal(await c.ev(`document.querySelector("[data-act=plataMonto]").value`), "", "sin lo que se escribió antes");
+    await c.clic("[data-act=volver]");
+    assert.equal(await vistaPlata(c, "Pesos"), "$700.000,50");
+    await c.clic(".ver-res");
+    await c.escribir("[data-act=plataMonto]", "0"); await c.clic("[data-act=plataGuardar]");
+    assert.equal(await vistaPlata(c, "Pesos"), "$0", "también se puede poner cero");
+    assert.equal(await vistaPlata(c, "USDT"), "USDT 200");
+    // «Me entró plata» sigue como siempre: primero lo que entró, y corregir abajo.
+    await c.clic("[data-act=abrir][data-v=plata]");
+    assert.equal(await c.ev(`!!document.querySelector("[data-act=plataMonto]")`), false);
+    await c.ve(/¿No coincide con lo que tenés\? Corregilo/);
+    await c.clic("[data-act=corregirPlata]");
+    assert.ok(await c.ev(`document.querySelector("[data-act=plataMonto]").getBoundingClientRect().top > document.querySelector("[data-act=cargarIngreso]").getBoundingClientRect().top`), "el renglón de abajo abre el campo ahí mismo, sin mover nada");
+    await c.clic("[data-act=volver]");
+    // Queda guardado, y lo que se gasta después sale de donde corresponde.
+    await c.clic("[data-act=abrir][data-v=platas]"); await c.clic(".plata-nombre[data-act=corregirPlata]");
+    await c.escribir("[data-act=plataMonto]", "50000"); await c.clic("[data-act=plataGuardar]");
+    await esperar(250);
+    await c.ir();
+    assert.equal(await vistaPlata(c, "Pesos"), "$50.000");
+    await c.anotar("super 20000");
+    assert.equal(await vistaPlata(c, "Pesos"), "$30.000");
+    assert.equal(await vistaPlata(c, "USDT"), "USDT 200");
+    // Con plata guardada en una meta: el número que se escribe la incluye, el de «Pesos» no, y cada uno lo dice. Los USDT, quietos.
+    await c.clic(".nav [data-v=plan]"); await c.clic("[data-act=planTab][data-v=metas]"); await c.boton("+ Nueva meta");
+    await c.escribir("[data-act=campo][data-k=nombre]", "Viaje"); await c.clic("[data-act=guardarPlan]");
+    await c.boton("+ Sumar plata"); await c.escribir("[data-act=campo][data-k=monto]", "10000"); await c.clic("[data-act=guardarPlan]");
+    await c.clic(".nav [data-v=inicio]");
+    assert.equal(await vistaPlata(c, "Pesos"), "$20.000");
+    await c.clic("[data-act=abrir][data-v=platas]");
+    await c.ve(/Pesos\s+\$20\.000, sin lo de tus metas · baja y sube/);
+    await c.clic(".plata-nombre[data-act=corregirPlata]");
+    await c.ve(/contando lo que guardaste para tus metas/);
+    await entra(c, "corregir con metas");
+    await c.escribir("[data-act=plataMonto]", "90000"); await c.clic("[data-act=plataGuardar]");
+    await esperaAviso(c, /Listo: tenés \$90\.000 en pesos, contando lo de tus metas\. Te queda \$420\.000$/);
+    await c.ve(/Pesos\s+\$80\.000, sin lo de tus metas/);
+    await entra(c, "Mis platas con metas");
+    await c.clic("[data-act=volver]");
+    assert.equal(await vistaPlata(c, "Pesos"), "$80.000");
+    assert.equal(await vistaPlata(c, "USDT"), "USDT 200");
+    await c.cerrar();
+  }
 });
 
 paso("plata en USDT: quien dice que no sigue como antes, y lo prende cuando quiere desde esa plata", async () => {

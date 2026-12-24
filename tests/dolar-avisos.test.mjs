@@ -117,3 +117,17 @@ test("presupuesto al 90%: una sola vez por mes y categoría", () => {
   assert.deepEqual(presupuestosPorAvisar(e, "2026-10", ["2026-10|super"]), ["salidas"]);
   assert.deepEqual(presupuestosPorAvisar(e, "2026-11", ["2026-10|super", "2026-10|salidas"]), ["super", "salidas"], "mes nuevo, se vuelve a avisar");
 });
+
+test("lo que te dan si vendés sale de la misma cotización que se usa, y si no se sabe no se inventa", () => {
+  const cots = [{ fecha: "2026-12-23", tipo: "cripto:belo", valor: 175000, compra: 172000 }, { fecha: "2026-12-24", tipo: "cripto:belo", valor: 175800, compra: 173700 }, { fecha: "2026-12-24", tipo: "cripto", valor: 175800, compra: 100 }];
+  const cfg = { tipo: "cripto:belo", fuente: "dolarapi", manual: 160000 }, de = (c, dia, lista = cots) => D.siVendes(D.dolarElegido(c, dia, lista), c.tipo, lista);
+  assert.equal(de(cfg, "2026-12-24"), 173700);
+  assert.equal(de(cfg, "2026-12-25"), 173700, "sin precio de hoy, el del último día que hay");
+  assert.equal(de(cfg, "2026-12-25", cots.slice(0, 1)), 172000);
+  assert.equal(de(cfg, "2026-12-24", [{ fecha: "2026-12-24", tipo: "cripto:belo", valor: 175800 }]), 0, "sin el dato");
+  assert.equal(de({ ...cfg, fuente: "manual" }, "2026-12-24"), 0, "lo cargado a mano es un solo número");
+  assert.equal(de(cfg, "2026-12-24", cots.slice(2)), 0, "el cripto general no es el de Belo");
+  assert.equal(de(cfg, "2026-12-24", []), 0);
+  // El valor con el que se pasan a pesos los gastos en dólares no cambia.
+  assert.equal(D.dolarElegido(cfg, "2026-12-24", cots).valor, 175800);
+});

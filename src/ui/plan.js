@@ -99,7 +99,7 @@ export function crearVistasPlan(st, hoy, V) {
     return crd(`<div class="stats"><div><div class="sub">Gastos fijos por mes</div><b>${plata(gastos.pesos)}${falta(gastos)}</b></div>` +
         (entran.hay ? `<div><div class="sub">Ingresos fijos</div><b class="pos">${plata(entran.pesos)}${falta(entran)}</b></div>` : ingresos ? `<div><div class="sub">De tus ingresos del mes</div><b>${Math.round(gastos.pesos / ingresos * 100)}%</b></div>` : "") + `</div>` +
         (entran.pesos && gastos.pesos ? `<div class="sub">Se te va el ${Math.round(gastos.pesos / entran.pesos * 100)}% de lo que cobrás fijo.</div>` : "") +
-        (gastos.usd || entran.usd ? `<div class="sub">${d ? "Lo que está en dólares se cuenta con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " de hoy: " + formatear(d) + "." : "Falta el valor del dólar para sumar lo que está en dólares: cargalo en Ajustes › Dólar."}</div>` : "")) +
+        (gastos.usd || entran.usd ? `<div class="sub">${d ? "Lo que está en dólares se cuenta con el " + esc(dolarDicho(st.cfg.dolar.tipo)) + " de hoy: " + V.dolarUsado() + "." : "Falta el valor del dólar para sumar lo que está en dólares: cargalo en Ajustes › Dólar."}</div>` : "")) +
       lista("ingreso", "Ingresos fijos") + lista("gasto", "Gastos fijos") + nuevo("fijo", "+ Nuevo fijo");
   }
 
