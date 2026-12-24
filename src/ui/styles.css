@@ -483,7 +483,7 @@ em.nuevo{font-style:normal;font-size:10px;font-weight:800;text-transform:upperca
 .letra-grande .snack,.letra-enorme .snack{left:8px;right:8px;width:auto;max-width:none;transform:none;flex-wrap:wrap}
 .snack span{min-width:0;overflow-wrap:anywhere}
 /* Celu chico con la letra muy grande: el número importa más que el dibujo del pan. */
-@media (max-width:359px){.letra-enorme .plata-cuerpo>svg{display:none}.letra-enorme .plata-cuerpo .ht{margin-left:0}.letra-enorme .hr .big.std{font-size:28px}}
+@media (max-width:359px){.letra-enorme .plata-cuerpo>svg{display:none}.letra-enorme .plata-cuerpo .ht{margin-left:0;flex:1 1 auto}.letra-enorme .hr .big.std{font-size:28px}}
 /* Lo mismo en «Gastaste este mes» (sin plata cargada, y la de los meses pasados): el número nunca se achica más que su ancho
    (min-width:auto) y el que cede es el pan, solo lo que haga falta; con lugar, el pan queda de 100 como siempre. Antes, con la letra
    grande y un total largo, el número empujaba la pantalla de costado (lo encontró el recorrido de «Lo de siempre»). */
@@ -517,10 +517,18 @@ em.nuevo{font-style:normal;font-size:10px;font-weight:800;text-transform:upperca
 .tecard.solo{gap:10px;min-height:124px}
 .plata-toca{display:block;width:100%;text-align:left}
 .plata-cuerpo{display:flex;width:100%;min-width:0}
-.plata-cuerpo>svg{flex:1 1 0;min-width:64px;max-width:176px;width:auto;height:auto}
-.plata-cuerpo .ht{flex:0 1 auto;margin-left:auto;text-align:right;min-width:0}
-.hr .big.std.largo{font-size:26px}
-.hr .big.std.muy-largo{font-size:22px}
+.plata-cuerpo>svg{flex:1 1 0;min-width:0;max-width:176px;width:auto;height:auto}
+.plata-cuerpo .ht{flex:0 1 auto;margin-left:auto;text-align:right;min-width:auto}
+/* El dibujo es igual de grande en todas las platas: el ancho del texto lo da el número (con un piso, para que un número corto no deje
+   la frase en una tirita), y las frases bajan de renglón ahí abajo. Antes una frase larga le sacaba el lugar al dibujo y quedaba chiquito.
+   El número nunca se corta (min-width:auto): si falta lugar, cede el dibujo. Con la letra agrandada el número baja un poco, para dejarle más. */
+.plata-cuerpo .ht>.big{min-width:150px}
+.plata-cuerpo .dato{display:block}
+.plata-cuerpo .ht>.sub,.plata-cuerpo .ht>.plata-pista{width:0;min-width:100%;text-wrap:balance}
+@media (max-width:429px){.letra-enorme .plata-cuerpo .ht>.big{min-width:130px;font-size:28px}}
+@media (max-width:359px){.letra-grande .plata-cuerpo .ht>.big{min-width:130px;font-size:28px}}
+.hr .ht>.big.std.largo{font-size:26px}
+.hr .ht>.big.std.muy-largo{font-size:22px}
 @media (max-width:429px){.letra-grande .plata-cuerpo.largo>svg,.letra-enorme .plata-cuerpo.largo>svg,.plata-cuerpo.muy-largo>svg{display:none}.letra-grande .plata-cuerpo.largo .ht,.letra-enorme .plata-cuerpo.largo .ht,.plata-cuerpo.muy-largo .ht{margin-left:0;flex:1 1 auto}}
 /* El detalle es parte de la tarjeta: una tira pegada abajo, con su flechita. */
 .ver-res{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;margin:0 -14px -14px;padding:6px 12px 6px 14px;border-top:1.5px dashed var(--dash);background:var(--track);border-radius:0 0 calc(var(--r)*1.15) calc(var(--r)*.9);text-align:left;color:var(--tbox);font:800 15px/1.2 "Bricolage Grotesque",sans-serif}

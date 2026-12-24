@@ -29,7 +29,11 @@ const pendientes = new Map(), oyentes = new Map();
 function enviar(method, params = {}, sessionId) {
   const id = ++n;
   ws.send(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }));
-  return new Promise((ok, mal) => pendientes.set(id, { ok, mal, method }));
+  // Con límite: una vez Chrome dejó de contestar y la corrida quedó colgada 45 minutos sin decir nada (2026-12-24).
+  return new Promise((ok, mal) => {
+    const reloj = setTimeout(() => { pendientes.delete(id); mal(new Error("Chrome no contestó en 60 s: " + method + " " + JSON.stringify(params).slice(0, 200))); }, 60000);
+    pendientes.set(id, { ok: (r) => { clearTimeout(reloj); ok(r); }, mal: (e) => { clearTimeout(reloj); mal(e); }, method });
+  });
 }
 
 before(async () => {
@@ -68,6 +72,7 @@ before(async () => {
     const m = JSON.parse(e.data);
     if (m.id) {
       const p = pendientes.get(m.id);
+      if (!p) return; // contestó después del límite
       pendientes.delete(m.id);
       if (m.error) p.mal(new Error(p.method + ": " + m.error.message)); else p.ok(m.result);
     } else oyentes.get(m.sessionId + m.method)?.(m.params);
@@ -127,8 +132,9 @@ async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios
   };
   const c = {
     ev, s, errores, pedidos, ancho, contexto: browserContextId,
+    // El margen es amplio a propósito: apenas se cumple, sigue; solo tarda si de verdad falla. Con 5 s, la compu cargada frenaba publicaciones sanas.
     async hasta(cond, que = cond) {
-      for (let i = 0; i < 100; i++) { if (await ev(cond).catch(() => false)) return; await esperar(50); }
+      for (const fin = Date.now() + 20000; Date.now() < fin;) { if (await ev(cond).catch(() => false)) return; await esperar(50); }
       assert.fail("Nunca pasó: " + que + "\nEn pantalla: " + await c.texto().catch(() => "?"));
     },
     async ir(hash = "") {
@@ -290,6 +296,8 @@ paso("corregir: cambiar un gasto, borrarlo y deshacer", async () => {
   await c.cerrar();
 });
 
+// Avisa cuando la app ya tiene el contenido del archivo elegido. Antes se esperaban 150 ms, y con la compu cargada no alcanzaba.
+const avisaAlLeer = (c) => c.ev(`(() => { window.__leido = false; const leer = Blob.prototype.text; Blob.prototype.text = function () { const p = leer.call(this); p.then(() => setTimeout(() => { window.__leido = true; })); return p; }; })()`);
 paso("copia: se hace en un celu y se restaura en otro", async () => {
   const c = await celu();
   await c.empezar();
@@ -314,8 +322,9 @@ paso("copia: se hace en un celu y se restaura en otro", async () => {
   await d.clic("[data-act=restaurarCopia]");
   const { root } = await d.s("DOM.getDocument");
   const { nodeId } = await d.s("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-act=copiaArchivo]" });
+  await avisaAlLeer(d);
   await d.s("DOM.setFileInputFiles", { nodeId, files: [archivo] });
-  await esperar(150);
+  await d.hasta("window.__leido === true", "que la app termine de leer el archivo");
   await d.escribir("[data-act=copiaC1]", "clave-de-prueba");
   await d.clic("[data-act=abrirCopia]");
   await d.ve(/Reemplazar todo/);
@@ -330,8 +339,9 @@ paso("copia: se hace en un celu y se restaura en otro", async () => {
   await d.clic("[data-act=abrir][data-v=copias]");
   await d.clic("[data-act=restaurarCopia]");
   const doc = await d.s("DOM.getDocument"), campo = await d.s("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "[data-act=copiaArchivo]" });
+  await avisaAlLeer(d);
   await d.s("DOM.setFileInputFiles", { nodeId: campo.nodeId, files: [archivo] });
-  await esperar(150);
+  await d.hasta("window.__leido === true", "que la app termine de leer el archivo");
   await d.escribir("[data-act=copiaC1]", "clave-de-prueba");
   await d.clic("[data-act=abrirCopia]");
   await d.ve(/Lo de la copia vuelve en todos tus dispositivos conectados/);
@@ -531,7 +541,7 @@ paso("mudanza: en la dirección vieja, sin datos, se va solo a la nueva", async 
   await c.s("Page.addScriptToEvaluateOnNewDocument", { source: `window.__miguitaHost = "valentinoklement.github.io";` });
   await c.s("Page.navigate", { url: BASE + "#u=ABCD" });
   await c.hasta(`true`, "");
-  for (let i = 0; i < 60 && !c.pedidos.some((u) => u.startsWith("https://miguita-app.pages.dev/")); i++) await esperar(50);
+  for (let i = 0; i < 400 && !c.pedidos.some((u) => u.startsWith("https://miguita-app.pages.dev/")); i++) await esperar(50);
   assert.ok(c.pedidos.some((u) => u.startsWith("https://miguita-app.pages.dev/")), "no fue a la dirección nueva");
 });
 
@@ -738,7 +748,7 @@ paso("plata en USDT: se gasta primero de los pesos y lo que falta sale solo de l
   await c.anotar("nafta 57000");
   await esperaAviso(c, /Anotado: Nafta \$57\.000\. Salieron USDT 10/);
   assert.equal(await vistaPlata(c, "Te queda"), "$408.000", "baja justo lo gastado");
-  await c.ve(/Gastaste \$117\.000 de \$525\.000 · ≈\sUS\$\s233/);
+  await c.ve(/Gastaste \$117\.000 de \$525\.000\s+≈\sUS\$\s233/);
   assert.equal(await vistaPlata(c, "Pesos"), "$0");
   await c.ve(/Lo que gastás sale de tus USDT/);
   assert.equal(await vistaPlata(c, "USDT"), "USDT 240");
@@ -1661,7 +1671,7 @@ paso("tarjeta de crédito: lo comprado con crédito resta cuando pagás la tarje
   await c.anotar("zapatillas con crédito 80000");
   await esperaAviso(c, /No cambia lo que te queda: es con tarjeta de crédito/);
   await numeroEs(c, "$500.000");
-  assert.match(await c.frase(), /Gastaste \$80\.000 · tarjeta por pagar: \$80\.000/);
+  assert.match(await c.frase(), /Gastaste \$80\.000\s+Tarjeta por pagar: \$80\.000/);
   // En Resumen, la cuenta lo explica y deja pagarla.
   await c.clic(".tecard");
   await c.ve(/Con crédito, todavía no salió de tu plata/);
@@ -1672,7 +1682,7 @@ paso("tarjeta de crédito: lo comprado con crédito resta cuando pagás la tarje
   await c.clic("[data-act=guardar]");
   await c.clic(".nav [data-v=inicio]");
   await numeroEs(c, "$420.000");
-  assert.doesNotMatch(await c.frase(), /tarjeta por pagar/);
+  assert.doesNotMatch(await c.frase(), /tarjeta por pagar/i);
   // Lo gastado sigue siendo 80.000, no 160.000: pagar la tarjeta no es otro gasto. Compra y pago en el mismo mes: la tarjeta no agrega renglones.
   await c.clic(".tecard");
   await c.noVe(/Tarjeta por pagar/);
@@ -2046,7 +2056,7 @@ for (const [ancho, alto] of [[320, 640], [360, 740], [375, 812]]) for (const let
     await c.anotar("zapatillas con crédito 80000");
     await c.anotar("pagué la visa 30000");
     await c.ve(/Lo de siempre/);
-    await c.ve(/tarjeta por pagar/);
+    await c.ve(/Tarjeta por pagar/);
     const mide = async (donde) => {
       const r = await c.ev(`({ inner: innerWidth, sw: document.documentElement.scrollWidth, fuera: [...document.querySelectorAll("#app *")].filter((e) => { if (e.closest("svg") || e.closest(".vh")) return false; const q = e.getBoundingClientRect(); return q.width && q.right > ${ancho} + 1; }).map((e) => String(e.className || e.tagName)).slice(0, 5) })`);
       assert.ok(r.inner <= ancho + 2 && r.sw <= ancho + 2 && !r.fuera.length, donde + ": " + JSON.stringify(r));
@@ -2215,4 +2225,32 @@ paso("con las páginas del dólar caídas se puede llegar a elegir Belo, que tie
   await c.ev(`(() => { const e = document.querySelector("[data-act=dolarApp]"); e.value = "belo"; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await c.ve(/Si vendés, te da\s+\$1\.700/);
   await c.cerrar();
+});
+
+// Pedido con capturas: el pan y las monedas de los pesos quedaban a la mitad que las de los USDT, porque la frase de al lado les sacaba el lugar.
+paso("el dibujo de la tarjeta de Inicio es igual de grande en todas las platas, aunque la frase sea larga", async () => {
+  for (const [ancho, minimo, letra] of [[320, 85, ""], [360, 120, ""], [412, 160, ""], [360, 80, "enorme"], [320, 80, "grande"], [320, 0, "enorme"]]) {
+    const c = await celu({ ancho, alto: 780, letra, precios: true, dolar: { ms: 0, venta: 1500 } });
+    await c.empezar();
+    await c.clic("[data-act=abrir][data-v=plata]"); await c.escribir("[data-act=plataMonto]", "1759077"); await c.clic("[data-act=plataGuardar]");
+    await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataNueva][data-v=usdt]"); await c.escribir("[data-act=platCampo][data-k=monto]", "205,53");
+    await c.ev(`(() => { const e = document.querySelector("[data-act=platDonde]"); e.value = "belo"; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await c.clic("[data-act=plataEdGuardar]"); await esperar(300); await c.clic(".nav [data-v=inicio]"); await c.clic("[data-act=respaldoSi]");
+    await c.anotar("alquiler 1684190"); await c.anotar("zapatillas con crédito 80000");
+    const vistas = [];
+    for (let i = 0; i < 3; i++) {
+      vistas.push(await c.ev(`(() => { const q = (x) => document.querySelector(".tecard " + x), d = q("svg").getBoundingClientRect(), h = q(".ht").getBoundingClientRect(), n = q(".big"), t = document.querySelector(".tecard").getBoundingClientRect();
+        return { que: q(".sub").innerText, dibujo: Math.round(d.width), bien: d.right <= h.left && h.right <= t.right && t.right - h.right < 30 && n.scrollWidth <= n.clientWidth + 1 && [...document.querySelectorAll(".tecard .ht .sub, .tecard .dato")].every((e) => e.scrollWidth <= e.clientWidth + 1) }; })()`));
+      await c.clic("[data-act=plataSig]"); await esperar(80);
+    }
+    assert.deepEqual(vistas.map((v) => v.que).sort(), ["Pesos", "Te queda", "USDT"]);
+    // (Con la letra agrandada, un número de más de 10 letras va solo, sin dibujo: no entran los dos.)
+    const anchos = vistas.map((v) => v.dibujo).filter((x) => !letra || x), igual = Math.min(...anchos) >= minimo && Math.max(...anchos) - Math.min(...anchos) <= 8, detalle = ancho + letra + ": " + JSON.stringify(vistas);
+    assert.ok(!anchos.length || igual, detalle);
+    assert.ok(vistas.every((v) => v.bien), detalle);
+    // Con millones, el número entero sigue adentro de la tarjeta.
+    await c.anotar("cobré 5000000"); await c.hasta(`/^\\$5\\.\\d{3}\\.\\d{3}$/.test(document.querySelector(".tecard .big").innerText) || (document.querySelector("[data-act=plataSig]").click(), false)`);
+    assert.ok(await c.ev(`(() => { const n = document.querySelector(".tecard .big"), r = document.createRange(); r.selectNodeContents(n); return n.scrollWidth <= n.clientWidth + 1 && r.getBoundingClientRect().right <= document.querySelector(".tecard").getBoundingClientRect().right - 8 && r.getBoundingClientRect().left >= document.querySelector(".tecard svg").getBoundingClientRect().right - 1; })()`), "el número con millones, " + ancho + letra);
+    await c.cerrar();
+  }
 });

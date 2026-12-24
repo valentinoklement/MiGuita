@@ -153,14 +153,15 @@ export function crearVistas(st, hoy) {
     const nombreDe = (id) => (id === "total" ? "Te queda" : id === "pesos" ? "Pesos" : esc(platas.items.find((x) => x.id === id).nombre));
     // La cuenta del mes en una frase. «De $Y» solo cuando da: Y − lo gastado = lo que te queda (deCuanto); otras: lo que hay fuera de los pesos.
     // Con algo sin pagar en la tarjeta, la frase lo dice: esa plata sigue ahí, pero ya tiene destino. Si se pagó la tarjeta de compras de antes, también.
+    // Cada dato va en su renglón: al lado del dibujo hay poco ancho, y separados con « · » el puntito quedaba colgado en una punta.
+    const renglones = (partes) => partes.filter(Boolean).map((t) => `<span class="dato">${t[0].toUpperCase() + t.slice(1)}</span>`).join("");
     const fraseDelMes = (otras = 0) => {
       const { gastado, neto, tarjeta } = delMes, de = deCuanto(delMes), partes = [];
       // Con otras platas, «de cuánto» va en pesos enteros: lo que valen casi nunca da justo.
       if (gastado) partes.push(de !== null ? `Gastaste ${plata(gastado)} de ${plata(otras ? entero(de + otras) : de)}` : neto === 0 ? `Este mes gastaste ${plata(gastado)}` : `Gastaste ${plata(gastado)}`);
       if (tarjeta.debe > 0) partes.push(`tarjeta por pagar: ${plata(tarjeta.debe)}`);
       else if (neto < 0) partes.push(`pagaste la tarjeta: ${plata(-neto)}`); // el mismo número que el renglón de Resumen
-      const frase = partes.join(" · ") || "Todavía no gastaste nada este mes";
-      return frase[0].toUpperCase() + frase.slice(1);
+      return partes.length ? partes : ["Todavía no gastaste nada este mes"];
     };
     const puntos = varias ? `<span class="plata-puntos" aria-hidden="true">${vs.map((id) => `<i class="pd ${claseDe(id)}${id === vista ? " on" : ""}"></i>`).join("")}</span>` : "";
     const pista = varias && !st.cfg.plataTocada ? `<span class="plata-pista">Tocá para ver tus otras platas</span>` : "";
@@ -171,7 +172,7 @@ export function crearVistas(st, hoy) {
       // Y es el «Te queda» (pedido del usuario, 2026-12-22): un solo número con todo lo que se puede usar; los pesos son una parte más.
       const usar = delMes?.usar ?? 0, t = totalDe(platas, usar, dolar, precios), hubo = t.pesos - usar + (delMes?.hubo ?? usar), queda = quedaCon(platas, usar, dolar, precios);
       dibujo = Art.pan(t.pesos <= 0 ? 0 : platas.ocultas.includes("pesos") || hubo <= 0 ? 1 : Math.min(1, t.pesos / hubo)); titulo = queda < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(queda));
-      abajo = fraseDelMes(t.pesos - usar) + " · " + (t.sinDolar ? "falta el valor del dólar" : t.faltan ? "falta sumar " + esc(t.faltan.join(" y ")) + ": no tengo el precio" : t.usd !== null ? ("≈ " + usd(entero(t.usd))).replace(/ /g, "\u00a0") : "en pesos");
+      abajo = renglones([...fraseDelMes(t.pesos - usar), t.sinDolar ? "falta el valor del dólar" : t.faltan ? "falta sumar " + esc(t.faltan.join(" y ")) + ": no tengo el precio" : t.usd !== null ? ("≈ " + usd(entero(t.usd))).replace(/ /g, "\u00a0") : "en pesos"]);
     } else if (vista !== "pesos") {
       const x = platas.items.find((y) => y.id === vista), v = enPesos(x, dolar, precios), cambio = cambioTexto(cambioDe(x, dolar, precios));
       dibujo = Art.platas(COLORES_PLATA[x.color], letraDe(x)); titulo = esc(x.nombre); numero = x.cosas ? (v === null ? "Sin precio" : plata(entero(v))) : formatear(x.monto, { moneda: etiquetaDe(x), oculto: st.cfg.ocultar });
@@ -187,7 +188,7 @@ export function crearVistas(st, hoy) {
         abajo = resp && usar <= 0 ? "Lo que gastás sale de " + esc(deTus(resp)) : resp ? "Cuando no alcanzan, sale de " + esc(deTus(resp)) : usar < 0 ? "Gastaste más pesos de los que tenías" : "Lo que tenés en pesos";
       } else {
         dibujo = Art.pan(parteDePlata(saldo, st.movs, st.mes, st.metas, idsTarjeta())); titulo = usar < 0 ? "Estás abajo" : "Te queda"; numero = plata(Math.abs(usar));
-        abajo = fraseDelMes() + (usar < 0 ? ". Pasa, ya se acomoda" : "");
+        abajo = renglones([...fraseDelMes(), usar < 0 && "Pasa, ya se acomoda"]);
       }
     } else {
       dibujo = Art.pan(r.queda); titulo = actual ? "Gastaste este mes" : "En " + mesTexto(st.mes).toLowerCase() + " gastaste"; numero = plata(r.gastos);
