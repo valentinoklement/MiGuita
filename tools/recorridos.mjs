@@ -95,9 +95,17 @@ const PRECIOS = `(() => { const real = window.fetch, hora = Math.floor(Date.now(
   const R = { "criptoya.com/api/usdt/ars/100": { belo: x(1700, 1750), binancep2p: x(1720, 1740), nexo: x(1710, 1745) }, "criptoya.com/api/btc/ars/0.01": { belo: x(80000000, 82000000) }, "data912.com/live/usa_stocks": [{ symbol: "AAPL", c: 200 }],
     "dolarapi.com/v1/cotizaciones": [{ moneda: "USD", venta: 1655 }, { moneda: "EUR", venta: 1744.24 }, { moneda: "BRL", venta: 287.27 }, { moneda: "CLP", venta: 1.5989 }, { moneda: "UYU", venta: 39.19 }] };
   window.fetch = async (u, o) => { const k = Object.keys(R).find((y) => String(u).includes(y)); return k ? new Response(JSON.stringify(R[k])) : /criptoya|data912|binance|dolarapi|bluelytics/.test(String(u)) ? new Response("{}", { status: 404 }) : real(u, o); }; })();`;
+// Las páginas del dólar, de mentira. window.__dolar: { ms: cuánto tardan, venta: a cuánto está (0: no contestan), solo: "blue" si no traen otro tipo }.
+const DOLAR = (d) => `(() => { const real = window.fetch; window.__dolar = ${JSON.stringify(d)}; window.__dolarPedidos = 0;
+  window.fetch = async (u, o) => { if (!/dolarapi\\.com\\/v1\\/dolares|bluelytics/.test(String(u))) return real(u, o);
+    window.__dolarPedidos++; const { ms, venta, solo } = window.__dolar; await new Promise((r) => setTimeout(r, ms));
+    if (!venta || /bluelytics/.test(String(u))) throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify((solo ? [solo] : ["blue", "oficial", "bolsa", "tarjeta", "cripto"]).map((casa) => ({ casa, compra: venta - 20, venta })))); }; })();`;
+// La zona horaria en la que ahora mismo son las h (7 a 10) de la mañana: así «antes de las 10» se prueba a cualquier hora del día.
+const zonaDeLas = (h) => { let mas = 7 - new Date().getUTCHours(); if (mas < -12) mas += 24; mas += h - 7; return "Etc/GMT" + (mas > 0 ? "-" + mas : mas < 0 ? "+" + -mas : ""); };
 // ventanaDe: otro celu de estos; abre una ventana más en ese mismo aparato, con los mismos datos guardados.
 // grupos: con el servidor de grupos de mentira. sin: lo que a ese celu le falta (COMO_IPHONE, COMO_IPHONE_VIEJO).
-async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios = false, ventanaDe = null, grupos = false, sin = "" } = {}) {
+async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios = false, ventanaDe = null, grupos = false, sin = "", dolar = null, hora = 0 } = {}) {
   const browserContextId = ventanaDe?.contexto ?? (await enviar("Target.createBrowserContext")).browserContextId;
   const { targetId } = await enviar("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await enviar("Target.attachToTarget", { targetId, flatten: true });
@@ -110,7 +118,8 @@ async function celu({ ancho = 375, alto = 812, ua = ANDROID, letra = "", precios
   await s("Emulation.setDeviceMetricsOverride", { width: ancho, height: alto, deviceScaleFactor: 2, mobile: true });
   await s("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await s("Emulation.setUserAgentOverride", { userAgent: ua });
-  await s("Page.addScriptToEvaluateOnNewDocument", { source: sin + (precios ? PRECIOS : "") + (grupos ? GRUPOS : "") + `window.__miguitaVerificar = true;${letra ? `try { localStorage.setItem("miguita-letra", ${j(letra)}); } catch {}` : ""}` });
+  if (hora) await s("Emulation.setTimezoneOverride", { timezoneId: zonaDeLas(hora) });
+  await s("Page.addScriptToEvaluateOnNewDocument", { source: sin + (precios ? PRECIOS : "") + (dolar ? DOLAR(dolar) : "") + (grupos ? GRUPOS : "") + `window.__miguitaVerificar = true;${letra ? `try { localStorage.setItem("miguita-letra", ${j(letra)}); } catch {}` : ""}` });
   const ev = async (x) => {
     const r = await s("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -2079,3 +2088,131 @@ for (const [ancho, alto] of [[320, 640], [360, 740], [375, 812]]) for (const let
     await c.boton("¡Empezar!");
     await c.cerrar();
   });
+
+// Una falla real: hasta las 10 de la mañana la app no buscaba el dólar aunque no tuviera ninguno, y quien la estrenaba a esa hora no podía anotar en dólares.
+// El aviso de la hoja se tiene que ver sin mover la pantalla.
+const avisoALaVista = async (c) => assert.ok(await c.ev(`(() => { const r = document.querySelector(".sheet .msg").getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && !!e?.closest(".msg"); })()`), "el aviso se ve");
+const ultimo = async (c) => (await c.guardado("movs")).sort((a, b) => a.ts - b.ts).pop();
+paso("estrenar la app a las 7 de la mañana: se puede anotar en dólares enseguida, y a las 10 se busca el del día", async () => {
+  const c = await celu({ hora: 7, dolar: { ms: 0, venta: 0 } });
+  await c.empezar(); await c.hasta("window.__dolarPedidos === 2"); await esperar(100); // las dos páginas, y ninguna contestó
+  assert.match(await c.ev(`new Date().toTimeString().slice(0, 2)`), /^07$/);
+  // El precio todavía está viajando: lo escrito espera y se anota solo.
+  await c.ev(`window.__dolar = { ms: 1200, venta: 1500 }; window.__dolarPedidos = 0; dispatchEvent(new Event("online"))`);
+  await c.anotar("netflix 10 dolares");
+  await c.ve(/Busco a cuánto está el dólar/);
+  await c.ve(/Anotado/);
+  let m = await ultimo(c);
+  assert.deepEqual([m.monto, m.usd.monto, m.usd.valor, m.usd.tipo], [1500000, 1000, 150000, "blue"]);
+  assert.equal((await c.guardado("movs")).length, 1, "una sola vez");
+  assert.equal(await c.ev("window.__dolarPedidos"), 1, "espera el pedido que ya estaba en camino");
+  // Hasta las 10 vale ese, sin volver a pedirlo.
+  await c.ev(`window.__dolar = { ms: 0, venta: 1600 }; window.__dolarPedidos = 0; dispatchEvent(new Event("online"))`);
+  await esperar(200);
+  assert.equal(await c.ev("window.__dolarPedidos"), 0);
+  // A las 10, el del día.
+  await c.s("Emulation.setTimezoneOverride", { timezoneId: zonaDeLas(10) });
+  await c.ev(`dispatchEvent(new Event("online"))`);
+  await c.hasta("window.__dolarPedidos === 1"); await esperar(150);
+  await c.anotar("spotify 10 dolares"); await c.ve(/Anotado/);
+  m = await ultimo(c);
+  assert.deepEqual([m.detalle, m.monto], ["Spotify", 1600000]);
+  assert.equal((await c.guardado("movs")).find((x) => x.detalle === "Netflix").monto, 1500000, "lo ya anotado no cambia");
+  await c.cerrar();
+});
+
+paso("a la mañana con el precio de ayer: se anota con ese, sin esperar nada", async () => {
+  const c = await celu({ hora: 7, dolar: { ms: 0, venta: 1500 } });
+  await c.empezar();
+  await c.hasta("window.__dolarPedidos === 1"); await esperar(150);
+  await c.ev(`new Promise((ok) => { const r = indexedDB.open("miguita"); r.onsuccess = () => { const t = r.result.transaction("cotizaciones", "readwrite"), o = t.objectStore("cotizaciones"); o.getAll().onsuccess = (e) => { const x = e.target.result[0], d = new Date(x.fecha + "T12:00:00"); d.setDate(d.getDate() - 1); const f = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-"); o.delete(x.id); o.put({ ...x, id: f + "|blue", fecha: f }); }; t.oncomplete = () => { r.result.close(); ok(); }; }; })`);
+  await c.ir();
+  await c.anotar("netflix 10 dolares"); await c.ve(/Anotado/);
+  const m = await ultimo(c);
+  assert.deepEqual([m.monto, m.usd.estimado], [1500000, true]);
+  assert.equal(await c.ev("window.__dolarPedidos"), 0, "todavía no toca buscar el de hoy");
+  await c.cerrar();
+});
+
+for (const [ancho, letra] of [[375, ""], [320, "enorme"]]) paso("el dólar no se puede traer: no se pierde lo escrito, y apenas llega se guarda (" + ancho + (letra ? ", letra muy grande" : "") + ")", async () => {
+  const c = await celu({ hora: 7, ancho, letra, dolar: { ms: 100, venta: 0 } });
+  await c.empezar();
+  await c.anotar("netflix 10 dolares");
+  await c.ve(/No pude traer el valor del dólar/);
+  assert.match(await c.texto(), /US\$ 10/, "el monto quedó puesto");
+  await avisoALaVista(c);
+  assert.equal(await c.ev(`document.querySelector(".sheet-bg input:not([type=date])")?.value`), "Netflix");
+  assert.ok(await c.ev("document.documentElement.scrollWidth <= innerWidth + 1"), "nada se sale de la pantalla");
+  // Vuelve a andar: tocar Guardar lo busca, el cartel se va solo y con otro toque queda anotado.
+  await c.ev(`window.__dolar = { ms: 400, venta: 1500 }`);
+  await c.clic("[data-act=guardar]");
+  await c.ve(/Estoy buscando a cuánto está el dólar/);
+  await c.ve(/≈ \$15\.000/); await c.noVe(/Estoy buscando|No pude traer/);
+  await c.clic("[data-act=guardar]"); await c.ve(/Anotado/);
+  assert.equal((await ultimo(c)).monto, 1500000);
+  assert.equal((await c.guardado("movs")).length, 1);
+  await c.cerrar();
+});
+
+paso("sin dólar pero con el precio de los USDT: se anota con ese, sale de los USDT y se puede deshacer", async () => {
+  const c = await celu({ hora: 7, precios: true, dolar: { ms: 50, venta: 0 } });
+  await c.empezar();
+  await c.clic("[data-act=abrir][data-v=plata]"); await c.escribir("[data-act=plataMonto]", "100000"); await c.clic("[data-act=plataGuardar]");
+  await c.clic("[data-act=abrir][data-v=platas]"); await c.clic("[data-act=plataNueva][data-v=usdt]"); await c.escribir("[data-act=platCampo][data-k=monto]", "200");
+  await c.ev(`(() => { const e = document.querySelector("[data-act=platDonde]"); e.value = "belo"; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await c.clic("[data-act=plataEdGuardar]"); await esperar(400);
+  await c.clic(".nav [data-v=inicio]");
+  const usdt = async () => (await c.guardado("config")).find((x) => x.k === "platas").v.items[0].monto;
+  await c.anotar("cena 15 usdt"); await c.ve(/Salieron USDT 15/);
+  assert.equal((await ultimo(c)).monto, 2550000);
+  assert.equal(await usdt(), 18500);
+  await c.clic("[data-act=deshacer]"); await esperar(150);
+  assert.equal(await usdt(), 20000);
+  assert.equal((await c.guardado("movs")).length, 0);
+  await c.cerrar();
+});
+
+paso("cambiar de tipo de dólar cuando no se puede traer: sigue el que había, y «Fijo» arranca en el precio de ahora", async () => {
+  const c = await celu({ hora: 7, dolar: { ms: 0, venta: 1500, solo: "blue" } });
+  await c.empezar(); await c.hasta("window.__dolarPedidos === 1"); await esperar(150);
+  await c.clic(".nav [data-v=mas]"); await c.clic("[data-act=abrir][data-v=dolar]"); await c.ve(/Dólar blue\s+\$1\.500/);
+  await c.clic("[data-act=dolarTipo][data-v=mep]");
+  await c.ve(/No pude traer el dólar MEP, así que sigo con el dólar blue/); await c.ve(/Dólar blue\s+\$1\.500/);
+  await c.clic("[data-act=dolarTipo][data-v=fijo]"); await c.ve(/Dólar fijo\s+\$1\.500/);
+  await c.clic(".nav [data-v=inicio]"); await c.anotar("netflix 10 dolares"); await c.ve(/Anotado/);
+  assert.equal((await ultimo(c)).monto, 1500000);
+  await c.cerrar();
+});
+
+paso("tocar Guardar sin monto: el aviso se ve, también con la letra muy grande", async () => {
+  for (const [ancho, alto, letra] of [[375, 667, ""], [320, 568, "enorme"]]) {
+    const c = await celu({ ancho, alto, letra });
+    await c.empezar(); await c.anotar(""); // «Anotar» sin escribir nada abre la hoja
+    await c.clic("[data-act=guardar]"); await c.ve(/Poné un monto mayor a cero/); await avisoALaVista(c);
+    assert.ok(await c.ev(`(() => { const r = document.querySelector("[data-act=guardar]").getBoundingClientRect(); return r.bottom <= innerHeight + 1; })()`), "Guardar sigue a la vista");
+    await c.teclas("5"); await c.noVe(/Poné un monto/);
+    await c.cerrar();
+  }
+});
+
+paso("elegir US$ a mano sin que se pueda traer el dólar: lo dice solo, y cuando llega se guarda", async () => {
+  const c = await celu({ hora: 7, dolar: { ms: 0, venta: 0 } });
+  await c.empezar(); await c.hasta("window.__dolarPedidos === 2"); await esperar(100);
+  await c.anotar(""); await c.ev(`window.__dolar = { ms: 300, venta: 0 }`);
+  await c.clic("[data-act=monedaHoja][data-v=USD]");
+  await c.ve(/Buscando el dólar/); await c.ve(/Falta el valor del dólar/);
+  await c.ev(`window.__dolar = { ms: 300, venta: 1500 }`);
+  await c.teclas("10"); await c.clic("[data-act=guardar]");
+  await c.ve(/≈ \$15\.000/); await c.clic("[data-act=guardar]"); await c.ve(/Anotado/);
+  assert.deepEqual((await c.guardado("movs")).map((m) => [m.monto, m.usd.monto]), [[1500000, 1000]]);
+  await c.cerrar();
+});
+
+paso("con las páginas del dólar caídas se puede llegar a elegir Belo, que tiene su propio precio", async () => {
+  const c = await celu({ hora: 7, precios: true, dolar: { ms: 0, venta: 1500, solo: "blue" } });
+  await c.empezar(); await c.hasta("window.__dolarPedidos === 1"); await esperar(150);
+  await c.clic(".nav [data-v=mas]"); await c.clic("[data-act=abrir][data-v=dolar]"); await c.clic("[data-act=dolarTipo][data-v=cripto]"); await esperar(200);
+  await c.ev(`(() => { const e = document.querySelector("[data-act=dolarApp]"); e.value = "belo"; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await c.ve(/Si vendés, te da\s+\$1\.700/);
+  await c.cerrar();
+});

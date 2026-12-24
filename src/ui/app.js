@@ -10,7 +10,7 @@ import { infoRacha, salvavidasPara, regaloPara, festejoDeHoy } from "../logic/ra
 import { EN_PRUEBA, mandarComentario } from "../logic/buzon.js";
 import { correrFijos, mesDeInicio, infoMeta, moverMeta, restante, movimientoDeFijo, movimientoDePago, mesPendiente, fechaAlConfirmar, posponer, conMesCerrado, DIAS_PARA_VOLVER_A_PREGUNTAR, estadoPresupuestos } from "../logic/plan.js";
 import { limpiar as limpiarPlatas, TIPOS_PLATA, MONEDAS_DIV, CON_APP, CON_COSAS, clavesDe, enPesos as plataEnPesos, etiquetaDe, enOtraMoneda, siguienteVista, moverVista, alternarVista, colorLibre, quedaCon } from "../logic/platas.js";
-import { acomodar, cubrir, elegir, responderMetas, metaCorregida, porMeta, partida, plataDe, plataDelMov, porSuMoneda } from "../logic/respaldo.js";
+import { acomodar, cubrir, elegir, responderMetas, metaCorregida, porMeta, partida, plataDe, plataDelMov, porSuMoneda, precioDe } from "../logic/respaldo.js";
 import { esDivisa, nombreDivisa, pluralDivisa, enDivisa, buscarDivisas, tocaBuscar, divisaEnPesos } from "../logic/divisas.js";
 import { buscarPrecios, juntarPrecios, soloUsados, vencidos, appValida, leerTicker, leerCantidad, textoCantidad } from "../logic/precios.js";
 import { correrCuotas, movsDeCompra, MAX_CUOTAS, primeraCuota } from "../logic/cuotas.js";
@@ -33,7 +33,7 @@ import { crearVistasPlatas } from "./platas.js";
 import { crearVistasGrupos, pesosDe } from "./grupos.js";
 import { svgQR, escanear } from "./qr.js";
 import { VERSION, migrar } from "../logic/migraciones.js";
-import { buscarDolar, necesitaConfirmar, tocaActualizar, tipoBase, appDe, valorPara, dolarElegido, aPesos } from "../logic/dolar.js";
+import { buscarDolar, necesitaConfirmar, tocaActualizar, tipoBase, appDe, valorPara, dolarElegido, dolarDicho, aPesos } from "../logic/dolar.js";
 import { presupuestosPorAvisar, enNoMolestar } from "../logic/avisos.js";
 import { validarPin, armarCopia, abrirCopia } from "../logic/cifrado.js";
 import { movimientosCSV } from "../logic/exportar.js";
@@ -148,7 +148,7 @@ const tuMesVista = crearVistaTuMes(st, V);
 const { programarVinculo, sincronizarVinculo, vigilarVinculo, prepararVinculo, crearVinculo, unirVinculo, cortarEscucha } =
   crearConexion({ st, base, listasPlan: PLAN, ponerConfig, quitarConfig, ponerDia, ponerItem, quitarItem, quitarMov, guardarGrupo, sincronizarGrupo, mostrarAviso, dibujar, alLlegar: () => preciosAlDia() });
 const { programarAvisos, enviarAvisos, activarAvisos, apagarAvisos, pedirAvisos } = crearAvisos({ st, hoy, ponerConfig, mostrarAviso, dibujar });
-const { grabarVoz, cortarGrabacion, pararGrabacion } = crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio, sinOtrasMonedas });
+const { grabarVoz, cortarGrabacion, pararGrabacion } = crearGrabador({ st, abrir, volver, dibujar, irA, abrirCambio, sinOtrasMonedas, esperarDolar });
 const mudanza = crearMudanza({ st, hoy, V, ponerConfig, sincronizarVinculo, unirVinculo, cortarEscucha, apagarAvisos, dibujar, irA, abrir, mostrarAviso });
 // Lo que se guarda (cifrado, si hay PIN) y lo que va en una copia.
 base.leerEstado = () => ({ schemaVersion: VERSION, movs: st.movs, dias: st.dias, presupuestos: st.presupuestos, metas: st.metas, deudas: st.deudas,
@@ -605,7 +605,7 @@ function guardarForm() {
       const $ = (n) => V.plata(n, { moneda: antes.moneda === "USD" ? "US$ " : "$" });
       if (c > antes.ahorrado) throw "Es más de lo que tenés guardado (" + $(antes.ahorrado) + ").";
       const cot = antes.moneda === "USD" && v.gasto ? cotizar(hoy) : null;
-      if (antes.moneda === "USD" && v.gasto && !cot) throw "Para anotarlo en pesos falta el valor del dólar. Cargalo en Ajustes › Dólar o apagá «Ya la gasté».";
+      if (antes.moneda === "USD" && v.gasto && !cot) throw faltaDolar("apagá «Ya la gasté»");
       // La plata sale de la meta y queda para usar; si ya se gastó, además se anota el gasto. La cuenta está en sacarDeMeta (saldo.js).
       const r = sacarDeMeta(st.cfg.saldo, st.metas, antes, c);
       // De una meta en dólares, con una plata de respaldo: lo que se saca vuelve a esa plata, salvo que ya se haya gastado.
@@ -630,7 +630,7 @@ function guardarForm() {
       if (c > restante(antes)) throw "Es más de lo que falta (" + $(restante(antes)) + ").";
       const me = antes.tipo === "meDeben";
       const mov = v.anotar ? movimientoDePago(antes, c, { id: nuevoId(), hoy, ahora: Date.now(), cot: antes.moneda === "USD" ? cotizar(hoy) : null, cats: st.cfg.categorias }) : null;
-      if (v.anotar && !mov) throw "Para pasarlo a pesos falta el valor del dólar. Cargalo en Ajustes › Dólar o apagá «" + (me ? "Sumarlo a mi plata" : "Restarlo de mi plata") + "».";
+      if (v.anotar && !mov) throw faltaDolar("apagá «" + (me ? "Sumarlo a mi plata" : "Restarlo de mi plata") + "»");
       const d = { ...antes, pagado: antes.pagado + c };
       ponerItem("deudas", d);
       if (mov) { guardarMov(mov); preguntarSaldo([mov]); }
@@ -676,7 +676,7 @@ function guardarGrupo(g, subir = true, historial = subir) {
 // Lo que hay que decir después de tocar algo de plata en un grupo. mio: la plata salió o entró de mi bolsillo.
 function efectoGrupo(g, queda0, puestos, mio = true) {
   if (!mio || !g.yo || teQueda() === null) return "";
-  if (g.moneda === "USD" && mueveMiPlata(g) && !puestos.length && !cotizar(hoy)) return "No cambia lo que te queda: falta el valor del dólar. Cargalo en Ajustes › Dólar";
+  if (g.moneda === "USD" && mueveMiPlata(g) && !puestos.length && !cotizar(hoy)) return faltaDolar() === BUSCO_DOLAR ? "Lo que te queda cambia apenas llegue el valor del dólar" : "No cambia lo que te queda todavía: falta el valor del dólar";
   if (!mueveMiPlata(g)) return "No cambia lo que te queda: este grupo no toca tu plata";
   return efecto(queda0, puestos);
 }
@@ -1020,20 +1020,64 @@ function loQueEsperabaElDolar(habia) {
   if (habia) return;
   for (const g of st.grupos) if (g.moneda === "USD") movimientosDeGrupo(g, st.movs, hoy, cotizar).poner.filter((m) => !st.movs.some((x) => x.id === m.id)).forEach(guardarMov);
 }
-async function actualizarDolar(silencio) {
-  const { tipo, fuente } = st.cfg.dolar, pedido = (actualizarDolar.ultimo = {});
+// Nadie se queda sin anotar porque falte el dólar: vale el último guardado, y si no hay ninguno se busca en el momento.
+const seBuscaDolar = () => st.cfg.dolar.tipo !== "fijo" && st.cfg.dolar.fuente !== "manual";
+const BUSCO_DOLAR = "Estoy buscando a cuánto está el dólar: probá de nuevo en un momento.";
+const sinDolar = (o = "") => (seBuscaDolar() ? "No pude traer el valor del dólar. Probá de nuevo con internet" + (o ? ", " : " o ") + "cargalo" : "Falta el valor del dólar. Cargalo") + " en Ajustes › Dólar" + (o ? " o " + o : "") + ".";
+const errorDeDolar = (t) => t === BUSCO_DOLAR || /el valor del dólar/.test(t || "");
+// Lo que hay que decir cuando algo no se puede guardar porque no hay dólar. De paso lo busca. o: qué más puede hacer la persona.
+let otraSalida = "";
+function faltaDolar(o = "") {
+  otraSalida = o;
+  if (!seBuscaDolar() || navigator.onLine === false) return sinDolar(o);
+  if (!buscandoDolar) actualizarDolar(true);
+  return BUSCO_DOLAR;
+}
+// Antes de anotar algo en dólares sin tener ningún valor: espera a que llegue (o a que no se pueda) y sigue solo.
+async function esperarDolar(items) {
+  if (!items.some((x) => x.moneda === "USD" && !dolarPara(x.en)) || !seBuscaDolar() || navigator.onLine === false) return;
+  mostrarAviso("Busco a cuánto está el dólar…");
+  clearTimeout(timerAviso); // queda a la vista hasta que se sepa
+  const suyo = st.aviso;
+  dibujar();
+  await (buscandoDolar || actualizarDolar(true));
+  if (st.aviso === suyo) { st.aviso = null; dibujar(); }
+}
+// El dólar con el que se anota algo. Si no hay ninguno, sirve el precio de la plata de la que sale (los USDT, lo que da su app por ellos).
+function dolarPara(en, fecha = hoy) {
+  const c = cotizar(fecha);
+  if (c) return c;
+  const x = plataDe(st.cfg.platas, en === "usdt" || en === "usdc" ? en : "usd"), valor = x && x.tipo !== "usd" ? Math.round(precioDe(x, 0, st.cfg.precios || {}) * 100) : 0;
+  return valor > 0 ? { valor, fecha: hoy, tipo: x.donde ? "cripto:" + x.donde : "cripto", fuente: "criptoya", estimado: true } : null;
+}
+// antes: el tipo de dólar que había, si la persona lo acaba de cambiar. Si del nuevo no se consigue ningún precio, se sigue con ese.
+let buscandoDolar = null;
+function actualizarDolar(silencio, antes = "") {
+  const p = (buscandoDolar = traerDolar(silencio, antes).finally(() => { if (buscandoDolar === p) buscandoDolar = null; }));
+  return p;
+}
+async function traerDolar(silencio, antes) {
+  const { tipo, fuente } = st.cfg.dolar, pedido = (actualizarDolar.ultimo = {}), habia = !!cotizar(hoy);
   st.dolarCargando = true; st.dolarError = "";
   if (!silencio) dibujar();
   const r = await buscarDolar(tipo, fuente), elegido = st.cfg.dolar.tipo === tipo;
   if (actualizarDolar.ultimo === pedido) st.dolarCargando = false;
   if (!r && !elegido) return;
-  if (!r) st.dolarError = "No se pudo traer el dólar. Se usa el último valor guardado o el que cargaste a mano.";
-  else {
+  if (!r) {
+    // (A «Cripto» se entra igual: ahí adentro se elige la app, y su precio viene de otra página.)
+    const vuelve = antes && tipo !== "cripto" && !cotizar(hoy) && dolarElegido({ ...st.cfg.dolar, tipo: antes }, hoy, st.cotizaciones);
+    if (vuelve) { st.cfg.dolar.tipo = antes; ponerConfig("dolar", st.cfg.dolar); }
+    st.dolarError = vuelve ? "No pude traer el " + dolarDicho(tipo) + ", así que sigo con el " + dolarDicho(antes) + ". Probá de nuevo con internet."
+      : cotizar(hoy) ? "No se pudo traer el dólar. Se usa el último valor guardado o el que cargaste a mano." : "No pude traer el valor del dólar. Probá de nuevo con internet o escribilo a mano acá abajo.";
+  } else {
     const anterior = valorPara(hoy, tipo, st.cotizaciones, 0)?.valor;
     if (!necesitaConfirmar(r.valor, anterior)) guardarCotizacion(r, tipo);
     else if (elegido) st.dolarPendiente = { ...r, anterior, tipo };
   }
-  if (!silencio || (["dolar", "inicio", "plan", "platas"].includes(st.pantalla) && !st.hoja)) dibujar();
+  // Si alguien estaba esperando el valor para guardar algo, el cartel se va (o dice que no se pudo) y se ve a cuánto queda.
+  const hay = !!cotizar(hoy), esperando = [st.hoja, st.varios, st.form].filter((x) => x && errorDeDolar(x.error));
+  for (const x of esperando) x.error = hay ? "" : sinDolar(otraSalida);
+  if (!silencio || esperando.length || (!habia && st.hoja) || (["dolar", "inicio", "plan", "platas"].includes(st.pantalla) && !st.hoja)) dibujar();
 }
 
 /* ---------- precios de cripto y acciones ---------- */
@@ -1415,6 +1459,8 @@ raiz.addEventListener("submit", async (e) => {
   const cambio = leerCambioYResto(txt);
   if (cambio) { abrirCambio(cambio); return dibujar(); }
   let varios = leerVarios(txt, st.cfg.categorias, aprendidas), uno = p;
+  const enUsd = (varios.length > 1 ? varios : uno ? [uno] : []).filter((x) => x.moneda === "USD");
+  if (enUsd.length) await esperarDolar(enUsd);
   // Lo escrito en otra moneda («20 euros cena») se pasa a pesos antes de seguir. Si no se puede traer su valor, no se anota nada.
   if ((varios.length > 1 ? varios : uno ? [uno] : []).some((x) => esDivisa(x.moneda))) {
     const r = await sinOtrasMonedas(varios.length > 1 ? varios : [uno]);
@@ -1503,16 +1549,16 @@ const hojaIA = () => `<b class="ayuda-t">Preguntale a una IA</b><span class="ayu
 const leerSinMontoCat = (detalle, tipo) => adivinarCategoria(detalle, paraAdivinar(st.cfg.categorias, tipo));
 // Anota todo lo de la lista junto, con un solo deshacer.
 function anotarVarios() {
-  const r = st.varios, dolar = cotizar(hoy);
+  const r = st.varios;
   if (r.editando) { r.error = "Tocá «Listo» en el que estás cambiando."; return false; }
-  if (r.items.some((x) => x.moneda === "USD") && !dolar) { r.error = "Falta el valor del dólar. Cargalo en Ajustes › Dólar."; return false; }
+  if (r.items.some((x) => x.moneda === "USD" && !dolarPara(x.en))) { r.error = faltaDolar(); return false; }
   const antes = infoRacha(st.movs, st.dias, hoy), ahora = Date.now();
   const olvidar = r.items.filter((x) => x.ensenar).map((x) => aprender(x.detalle, x.categoria));
   // en: si se dijo «usdt» o «usdc» (queda en usd.en: de eso depende de qué plata sale; ver logic/respaldo.js).
   // deLaMoneda: es comprar o guardar esa moneda, no gastarla (queda como sinPlata: no sale de la plata de esa moneda).
   const movs = r.items.map(({ moneda, revisar, ensenar, en, deLaMoneda, ...p }, i) => {
     const mov = { id: nuevoId(), ...p, medio: p.medio || "", fecha: hoy, ts: ahora + i, mod: ahora, ...(deLaMoneda && { sinPlata: true }) };
-    if (moneda === "USD") { mov.usd = { monto: p.monto, valor: dolar.valor, fecha: dolar.fecha, tipo: dolar.tipo, fuente: dolar.fuente, estimado: dolar.estimado, ...(en && { en }) }; mov.monto = aPesos(p.monto, dolar.valor); }
+    if (moneda === "USD") { const dolar = dolarPara(en); mov.usd = { monto: p.monto, valor: dolar.valor, fecha: dolar.fecha, tipo: dolar.tipo, fuente: dolar.fuente, estimado: dolar.estimado, ...(en && { en }) }; mov.monto = aPesos(p.monto, dolar.valor); }
     return mov;
   });
   movs.forEach(guardarMov);
@@ -1532,8 +1578,8 @@ function anotarVarios() {
 function anotarRapido({ opciones, moneda, en, deLaMoneda, ...p }) {
   const mov = { id: nuevoId(), ...p, medio: p.medio || "", fecha: hoy, ts: Date.now(), mod: Date.now(), ...(deLaMoneda && { sinPlata: true }) };
   if (moneda === "USD") {
-    const c = cotizar(hoy);
-    if (!c) return abrirHoja({ ...p, en, sinPlata: deLaMoneda, expr: enTeclado(p.monto), moneda: "USD", error: "Falta el valor del dólar. Cargalo en Ajustes › Dólar." });
+    const c = dolarPara(en);
+    if (!c) return abrirHoja({ ...p, en, sinPlata: deLaMoneda, expr: enTeclado(p.monto), moneda: "USD", error: sinDolar() });
     mov.usd = { monto: p.monto, valor: c.valor, fecha: c.fecha, tipo: c.tipo, fuente: c.fuente, estimado: c.estimado, ...(en && { en }) };
     mov.monto = aPesos(p.monto, c.valor);
   }
@@ -1825,6 +1871,7 @@ raiz.addEventListener("click", (e) => {
       // En pesos no hay coma en el teclado: los centavos se van, y si vuelve a dólares sin haber escrito nada, vuelven.
       if (v === "ARS") { s.enUsd = { expr: s.expr, centavos: s.centavos }; s.expr = s.expr.replace(/,\d*/g, ""); s.centavos = Math.round(s.centavos / 100) * 100; s.enUsd.quedo = s.expr; }
       else if (s.enUsd?.quedo === s.expr) { s.expr = s.enUsd.expr; s.centavos = s.enUsd.centavos; }
+      if (v === "USD" && !cotizar(hoy)) faltaDolar(); // se busca ya, así está cuando toque guardar
       break;
     /* avisos */
     case "notifCant": st.cfg.notif.cantidad = +v; ponerConfig("notif", st.cfg.notif); programarAvisos(); break;
@@ -1882,7 +1929,15 @@ raiz.addEventListener("click", (e) => {
     case "actualizarDolar": actualizarDolar(false); return;
     case "confirmarDolar": guardarCotizacion(st.dolarPendiente, st.dolarPendiente.tipo); st.dolarPendiente = null; break;
     case "descartarDolar": st.dolarPendiente = null; break;
-    case "dolarTipo": if (v === tipoBase(st.cfg.dolar.tipo)) break; st.cfg.dolar.tipo = v; st.dolarPendiente = null; ponerConfig("dolar", st.cfg.dolar); if (tocaActualizar(st.cfg.dolar, st.cotizaciones, hoy, "23:59")) { actualizarDolar(false); return; } break;
+    case "dolarTipo": {
+      if (v === tipoBase(st.cfg.dolar.tipo)) break;
+      const antes = st.cfg.dolar.tipo, valor = dolarHoy();
+      // «Fijo» arranca en el precio de ahora: así nunca queda sin valor mientras la persona escribe el suyo.
+      if (v === "fijo" && !st.cfg.dolar.manual) st.cfg.dolar.manual = valor;
+      st.cfg.dolar.tipo = v; st.dolarPendiente = null; st.dolarError = ""; ponerConfig("dolar", st.cfg.dolar);
+      if (tocaActualizar(st.cfg.dolar, st.cotizaciones, hoy, "23:59")) { actualizarDolar(false, antes); return; }
+      break;
+    }
     case "dolarFuente": st.cfg.dolar.fuente = v; ponerConfig("dolar", st.cfg.dolar); if (v !== "manual") { actualizarDolar(false); return; } break;
     case "dolarConv": st.cfg.dolar.conversion = v; ponerConfig("dolar", st.cfg.dolar); break;
     /* copias */
@@ -2274,8 +2329,8 @@ raiz.addEventListener("click", (e) => {
       if (!mes) break;
       // Con qué fecha va y si hay que preguntar algo lo decide fechaAlConfirmar (plan.js): la hora es la de ahora, porque lo dice ahora.
       const queda0 = teQueda(), { fecha, duda } = fechaAlConfirmar(f, mes, hoy, st.cfg.saldo);
-      const mov = movimientoDeFijo(f, mes, cotizar, { fecha, ts: Date.now() });
-      if (!mov) { mostrarAviso("Falta el valor del dólar para anotarlo. Cargalo en Ajustes › Dólar."); break; }
+      const mov = movimientoDeFijo(f, mes, (dia) => dolarPara("", dia), { fecha, ts: Date.now() });
+      if (!mov) { mostrarAviso(faltaDolar()); break; }
       if (!st.dias.some((d) => d.fecha === mov.fecha)) ponerDia({ fecha: mov.fecha, anoto: true });
       if (!st.movs.some((x) => x.id === mov.id)) guardarMov(mov);
       ponerItem("fijos", conMesCerrado(f, mes));
@@ -2411,7 +2466,7 @@ raiz.addEventListener("click", (e) => {
       if (s.enCuotas && s.tipo === "gasto" && s.modo !== "editar") {
         if (!s.nCuotas) { s.error = "Elegí en cuántas cuotas."; break; }
         if (total < s.nCuotas) { s.error = "El monto es muy chico para tantas cuotas."; break; }
-        if (s.moneda === "USD" && !cotizar(hoy)) { s.error = "Falta el valor del dólar. Cargalo en Ajustes › Dólar."; break; }
+        if (s.moneda === "USD" && !cotizar(hoy)) { s.error = faltaDolar(); break; }
         const tarjeta = tarjetaElegida(s.tarjeta, s.tarjetaNueva);
         if (!tarjeta) { s.error = "Elegí la tarjeta o escribí una nueva."; break; }
         const mesCompra = s.fecha.slice(0, 7), segun = primeraCuota(s.fecha, st.tarjetas.find((t) => t.id === tarjeta));
@@ -2433,10 +2488,10 @@ raiz.addEventListener("click", (e) => {
         // Se guarda el monto en dólares, la cotización usada (fecha y fuente) y el monto en pesos.
         // Al corregir otra cosa (la categoría, el detalle), los pesos quedan como se anotaron: con el dólar de ese momento.
         const igual = anterior?.usd?.monto === total && anterior.fecha === s.fecha;
-        const d = st.cfg.dolar, c = igual ? anterior.usd : dolarElegido(d, d.conversion === "hoy" ? hoy : s.fecha, st.cotizaciones);
-        if (!c) { s.error = "Falta el valor del dólar. Cargalo en Ajustes › Dólar."; break; }
+        const d = st.cfg.dolar, c = igual ? anterior.usd : dolarPara(s.en, d.conversion === "hoy" ? hoy : s.fecha);
+        if (!c) { s.error = faltaDolar(); break; }
         mov.monto = igual ? anterior.monto : aPesos(total, c.valor);
-        mov.usd = igual ? anterior.usd : { monto: total, valor: c.valor, fecha: c.fecha, tipo: d.tipo, fuente: c.fuente, estimado: c.estimado, ...((s.en === "usdt" || s.en === "usdc") && { en: s.en }) };
+        mov.usd = igual ? anterior.usd : { monto: total, valor: c.valor, fecha: c.fecha, tipo: c.tipo, fuente: c.fuente, estimado: c.estimado, ...((s.en === "usdt" || s.en === "usdc") && { en: s.en }) };
       }
       // Si corrige la categoría de algo, o la elige a mano al anotar, la próxima vez ya la sabe.
       const enseno = mov.detalle && (anterior ? anterior.categoria !== mov.categoria : s.catTocada);
@@ -2518,11 +2573,11 @@ raiz.addEventListener("change", (e) => {
   if (act === "otra" && e.target.value) { st.hoja.fecha = e.target.value > hoy ? hoy : e.target.value; dibujar(); }
   else if (act === "platDonde") { st.plataEd.donde = appValida(e.target.value); st.plataEd.error = ""; dibujar(); }
   else if (act === "dolarApp") {
-    const app = appValida(e.target.value);
-    st.cfg.dolar.tipo = app ? "cripto:" + app : "cripto"; st.dolarPendiente = null;
+    const app = appValida(e.target.value), antes = st.cfg.dolar.tipo;
+    st.cfg.dolar.tipo = app ? "cripto:" + app : "cripto"; st.dolarPendiente = null; st.dolarError = "";
     if (app && st.cfg.dolar.fuente === "manual") st.cfg.dolar.fuente = "dolarapi";
     ponerConfig("dolar", st.cfg.dolar);
-    if (tocaActualizar(st.cfg.dolar, st.cotizaciones, hoy, "23:59")) actualizarDolar(false); else dibujar();
+    if (tocaActualizar(st.cfg.dolar, st.cotizaciones, hoy, "23:59")) actualizarDolar(false, antes); else dibujar();
   }
   else if (act === "filtroCat") { st.filtro.cat = e.target.value; dibujar(); }
   else if (act === "campoSel" || act === "campoFecha") { st.form.vals[e.target.dataset.k] = e.target.value; dibujar(); }

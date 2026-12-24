@@ -98,12 +98,15 @@ export function siVendes(elegido, tipo, cotizaciones) {
 export const aPesos = (usd, valor) => Math.round(usd * valor / 100);
 
 const minutos = (h) => { const [a, b] = String(h || "00:00").split(":").map(Number); return (a || 0) * 60 + (b || 0); };
-// Toca buscar el dólar de hoy: no es fijo ni manual, todavía no hay valor de hoy y ya pasó la hora elegida.
+// Toca buscar el dólar: no es fijo ni manual, todavía no está el de hoy y ya pasó la hora elegida. Hasta entonces vale el último guardado.
+// Si no hay ninguno guardado (recién instalada, otro celu, recién cambió de tipo) se busca a cualquier hora: antes se esperaba igual, y
+// quien estrenaba la app a la mañana no podía anotar nada en dólares. El que se trajo antes de esa hora se vuelve a buscar al pasarla.
 export function tocaActualizar(cfg, cotizaciones, hoy, hora) {
   if (cfg.tipo === "fijo" || cfg.fuente === "manual") return false;
   const deHoy = cotizaciones.find((c) => c.fecha === hoy && c.tipo === cfg.tipo);
   // El de una app se mira seguido (es para saber a cuánto está ahora): cada una hora.
-  if (deHoy) return cfg.tipo !== tipoBase(cfg.tipo) && minutos(hora) - minutos(deHoy.hora) >= 60;
-  if (cfg.tipo !== tipoBase(cfg.tipo)) return true;
+  if (deHoy && cfg.tipo !== tipoBase(cfg.tipo)) return minutos(hora) - minutos(deHoy.hora) >= 60;
+  if (deHoy) return !!deHoy.hora && deHoy.hora < (cfg.hora || "00:00") && hora >= cfg.hora;
+  if (cfg.tipo !== tipoBase(cfg.tipo) || !valorPara(hoy, cfg.tipo, cotizaciones, 0)) return true;
   return hora >= (cfg.hora || "00:00");
 }

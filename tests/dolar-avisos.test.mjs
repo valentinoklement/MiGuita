@@ -80,8 +80,20 @@ test("pasar a pesos y cuándo toca actualizar", () => {
   assert.equal(D.aPesos(2000, 156500), 3130000, "US$ 20 a $1.565 = $31.300");
   assert.equal(D.aPesos(1, 156500), 1565);
   const cfg = { tipo: "blue", fuente: "dolarapi", hora: "10:00" };
-  assert.equal(D.tocaActualizar(cfg, [], "2026-10-31", "09:59"), false);
-  assert.equal(D.tocaActualizar(cfg, [], "2026-10-31", "10:00"), true);
+  // Sin ninguno guardado se busca a cualquier hora (quien estrena la app a la mañana tiene que poder anotar en dólares).
+  assert.equal(D.tocaActualizar(cfg, [], "2026-10-31", "07:00"), true);
+  assert.equal(D.tocaActualizar({ ...cfg, manual: 150000 }, [], "2026-10-31", "07:00"), true, "el de respaldo escrito a mano no lo frena");
+  assert.equal(D.tocaActualizar(cfg, [{ fecha: "2026-10-30", tipo: "oficial", valor: 150000 }], "2026-10-31", "07:00"), true, "hay, pero de otro tipo");
+  // Con uno de antes, vale ese hasta la hora elegida.
+  const deAyer = [{ fecha: "2026-10-30", tipo: "blue", valor: 156500, fuente: "dolarapi", hora: "10:02" }];
+  assert.equal(D.tocaActualizar(cfg, deAyer, "2026-10-31", "09:59"), false);
+  assert.deepEqual(D.dolarElegido(cfg, "2026-10-31", deAyer), { valor: 156500, fecha: "2026-10-30", fuente: "dolarapi", estimado: true }, "mientras tanto, el de ayer");
+  assert.equal(D.tocaActualizar(cfg, deAyer, "2026-10-31", "10:00"), true);
+  // El que se trajo temprano (porque no había ninguno) se vuelve a buscar una vez al llegar esa hora.
+  const temprano = [{ fecha: "2026-10-31", tipo: "blue", valor: 156500, hora: "07:30" }];
+  assert.equal(D.tocaActualizar(cfg, temprano, "2026-10-31", "09:59"), false);
+  assert.equal(D.tocaActualizar(cfg, temprano, "2026-10-31", "10:00"), true);
+  assert.equal(D.tocaActualizar(cfg, [{ ...temprano[0], hora: "10:00" }], "2026-10-31", "12:00"), false);
   assert.equal(D.tocaActualizar(cfg, [{ fecha: "2026-10-31", tipo: "blue" }], "2026-10-31", "12:00"), false);
   assert.equal(D.tocaActualizar(cfg, [{ fecha: "2026-10-31", tipo: "oficial" }], "2026-10-31", "12:00"), true, "cambió de tipo");
   assert.equal(D.tocaActualizar({ ...cfg, fuente: "manual" }, [], "2026-10-31", "12:00"), false);

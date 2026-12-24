@@ -96,7 +96,7 @@ export function crearVistasAjustes(st, hoy, V) {
       lbl("De dónde sale el precio") + chips("dolarFuente", app ? [["dolarapi", nombreApp(app)], ["manual", "Lo cargo yo"]] : FUENTES, app && d.fuente !== "manual" ? "dolarapi" : d.fuente, "Fuente") +
       lbl(d.tipo === "fijo" || d.fuente === "manual" ? "Valor en pesos" : "Valor a mano (por si fallan las fuentes)") +
       `<div class="quick"><div class="pp"><input class="field" data-act="dolarManual" value="${d.manual ? esc(formatear(d.manual, { moneda: "" })) : ""}" placeholder="por ejemplo 1.250" inputmode="decimal" aria-label="Valor del dólar a mano" maxlength="12"></div></div>` +
-      (d.tipo !== "fijo" && d.fuente !== "manual" && !app ? crd(fila("Se actualiza solo", "Una vez por día, desde esta hora (o al abrir la app)", hora("dolarHora", d.hora, "Hora de actualización"), true)) : "") +
+      (d.tipo !== "fijo" && d.fuente !== "manual" && !app ? crd(fila("Se actualiza solo", "Una vez por día, desde esta hora. Hasta entonces vale el último precio", hora("dolarHora", d.hora, "Hora de actualización"), true)) : "") +
       lbl("Gastos en dólares de otro día") + chips("dolarConv", [["diaGasto", "Con el dólar de ese día"], ["hoy", "Con el de hoy"]], d.conversion, "Conversión") +
       `<div class="hint">${vendes ? `Lo que anotás en dólares se pasa a pesos con el de comprar (${formatear(v.valor)}). Si sale de tus USDT o USDC, con lo que te dan al venderlos.` : "Se usa el precio de venta."} Para anotar en dólares, elegí US$ al anotar un gasto.</div>`;
   }

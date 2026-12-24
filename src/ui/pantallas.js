@@ -712,7 +712,7 @@ export function crearVistas(st, hoy) {
     // Lo que sale de una plata vale en pesos lo que vale ahí (los USDT, lo que da su app), no el dólar de Ajustes: es lo que se va a anotar.
     const suPrecio = suPlata && suPlata.tipo !== "usd" && usd && !igual ? Math.round(precioDe(suPlata, dolarDe(hoy)?.valor || 0, st.cfg.precios || {}) * 100) : 0;
     const enPesosTxt = !usd ? cuenta : suPrecio ? "≈ " + formatear(aPesos(total, suPrecio)) + " · " + etiquetaDe(suPlata).trim() + " a " + formatear(suPrecio)
-      : cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + dolarUsado(cot) + (cot.estimado ? " (estimado)" : "") : "Falta el valor del dólar: Ajustes › Dólar";
+      : cot ? "≈ " + formatear(aPesos(total, cot.valor)) + " · " + dolarDicho(st.cfg.dolar.tipo) + " " + dolarUsado(cot) + (cot.estimado ? " (estimado)" : "") : st.dolarCargando ? "Buscando el dólar…" : "Falta el valor del dólar";
 
     return `<div class="sheet-bg" data-act="fondo"><div class="sheet" role="dialog" aria-modal="true" aria-label="${editar ? "Editar movimiento" : "Anotar un " + s.tipo}">` +
       `<button class="back" data-act="cerrarHoja">‹ Cancelar</button>` +
@@ -725,8 +725,8 @@ export function crearVistas(st, hoy) {
       `<div class="chips" role="group" aria-label="Fecha">` + fechas.map(([v, t]) => `<button class="pp" data-act="fecha" data-v="${v}" aria-pressed="${v === s.fecha}">${t}</button>`).join("") +
       `<label class="pp otra"${otra ? ' data-on="1"' : ""}>${otra ? esc(nombreDia(s.fecha, true)) : "Otra fecha"}<input type="date" data-act="otra" value="${s.fecha}" max="${hoy}" aria-label="Elegir otra fecha"></label></div>` +
       `<div class="quick"><div class="pp"><input data-act="detalle" value="${esc(s.detalle)}" placeholder="Detalle (opcional)" aria-label="Detalle" maxlength="80"></div></div>` +
-      (s.error ? `<div class="msg" role="alert">${esc(s.error)}</div>` : "") +
-      `<div class="pie"><div class="pad">${tecla("7")}${tecla("8")}${tecla("9")}${tecla("⌫")}${tecla("4")}${tecla("5")}${tecla("6")}${tecla("+")}${tecla("1")}${tecla("2")}${tecla("3")}` +
+      // El aviso va pegado al teclado, que siempre está a la vista: arriba quedaba escondido y parecía que «Guardar» no hacía nada.
+      `<div class="pie">${s.error ? `<div class="msg" role="alert">${esc(s.error)}</div>` : ""}<div class="pad">${tecla("7")}${tecla("8")}${tecla("9")}${tecla("⌫")}${tecla("4")}${tecla("5")}${tecla("6")}${tecla("+")}${tecla("1")}${tecla("2")}${tecla("3")}` +
       `<button class="key pp ok" data-act="guardar">Guardar</button>${usd ? tecla(",") : tecla("000")}${tecla("0")}${tecla("−")}</div>` +
       (editar ? `<button class="btn pp w alt del" data-act="borrarMov">${st.confirmar === "mov" ? "Tocá de nuevo para borrar" : "Borrar este movimiento"}</button>` : "") +
       `</div></div></div>`;
